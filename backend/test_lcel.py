@@ -36,7 +36,7 @@ investigation_chain = (
 
 # Step 4: Execute the chain.
 result = investigation_chain.invoke({
-    "incident_details": "Production API returning HTTP 500 errors.",
+    "incident_details": "Production API returning the HTTP 500 errors.",
     "log_evidence": "Database connection timeout occurred repeatedly."
 })
 
