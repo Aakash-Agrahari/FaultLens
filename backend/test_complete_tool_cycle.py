@@ -44,7 +44,7 @@ def fake_llm(messages):
     return AIMessage(
         content=(
             "Based on the retrieved evidence, the production API "
-            "may be failing because of database connectivity issues.\n\n"
+            "may be failing because of the database connectivity issues.\n\n"
             f"Supporting evidence: {evidence}\n\n"
             "Recommended action: Check database connectivity "
             "and connection pool settings."
