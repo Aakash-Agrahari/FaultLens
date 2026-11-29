@@ -59,7 +59,7 @@ llm = RunnableLambda(fake_llm)
 # Step 3: Create conversation history.
 messages = [
     HumanMessage(
-        content="Why is my production API returning HTTP 500 errors?"
+        content="Why is my production API returning the HTTP 500 errors?"
     )
 ]
 
