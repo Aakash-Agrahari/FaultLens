@@ -1,5 +1,6 @@
 
 import groq
+import json
 from groq import AsyncGroq
 
 from app.core.config import settings
@@ -13,7 +14,12 @@ from app.ai.providers.base import (
     RateLimitError,
     AuthenticationError,
     ModelUnavailableError,
-    TemporaryProviderError
+    TemporaryProviderError,
+)
+
+from app.ai.providers.tool_adapter import (
+    convert_tools_to_groq_format,
+    parse_groq_tool_calls,
 )
 
 
@@ -63,7 +69,7 @@ class GroqProvider(BaseProvider):
                         context_window=getattr(
                             model,
                             "context_window",
-                            None
+                            None,
                         ),
                         supports_structured_output=None,
                         metadata={
@@ -71,19 +77,19 @@ class GroqProvider(BaseProvider):
                             "owned_by": getattr(
                                 model,
                                 "owned_by",
-                                None
+                                None,
                             ),
                             "active": getattr(
                                 model,
                                 "active",
-                                None
+                                None,
                             ),
                             "object": getattr(
                                 model,
                                 "object",
-                                None
-                            )
-                        }
+                                None,
+                            ),
+                        },
                     )
                 )
 
@@ -95,7 +101,7 @@ class GroqProvider(BaseProvider):
     async def generate(
         self,
         model_id: str,
-        request: GenerationRequest
+        request: GenerationRequest,
     ) -> GenerationResult:
 
         if not self._client:
@@ -104,39 +110,66 @@ class GroqProvider(BaseProvider):
             )
 
         try:
-            messages = [
-                {
-                    "role": "system",
-                    "content": request.system_prompt
-                },
-                {
-                    "role": "user",
-                    "content": request.user_prompt
-                }
-            ]
+
+            # Build messages.
+            if request.messages is not None:
+                messages = [
+                    {
+                        "role": "system",
+                        "content": request.system_prompt,
+                    }
+                ] + request.messages
+
+            else:
+                messages = [
+                    {
+                        "role": "system",
+                        "content": request.system_prompt,
+                    },
+                    {
+                        "role": "user",
+                        "content": request.user_prompt,
+                    },
+                ]
 
             generation_args = {
                 "model": model_id,
                 "messages": messages,
-                "temperature": request.temperature
+                "temperature": request.temperature,
             }
 
+            # Output token limit.
             if request.max_output_tokens is not None:
                 generation_args["max_completion_tokens"] = (
                     request.max_output_tokens
                 )
 
+            # Structured output.
             if request.response_schema:
                 generation_args["response_format"] = {
                     "type": "json_schema",
                     "json_schema": {
                         "name": "faultlens_response",
                         "strict": True,
-                        "schema": request.response_schema
-                    }
+                        "schema": request.response_schema,
+                    },
                 }
 
-            # Request the raw HTTP response so we can access headers.
+            # Tool definitions.
+            groq_tools = convert_tools_to_groq_format(
+                request.tools
+            )
+
+            if groq_tools:
+                generation_args["tools"] = groq_tools
+
+            # Tool selection preference.
+            if request.tool_choice is not None:
+                generation_args["tool_choice"] = (
+                    request.tool_choice
+                )
+
+            # Request raw HTTP response for quota headers.
             raw_response = await (
                 self._client.chat.completions
                 .with_raw_response.create(
@@ -144,12 +177,10 @@ class GroqProvider(BaseProvider):
                 )
             )
 
-            # Extract quota information from response headers.
             rate_limits = self._extract_rate_limits(
                 raw_response.headers
             )
 
-            # Parse the normal Groq completion response.
             response = await raw_response.parse()
 
             if not response.choices:
@@ -158,21 +189,42 @@ class GroqProvider(BaseProvider):
                 )
 
             choice = response.choices[0]
+            message = choice.message
 
-            content = choice.message.content
+            # Extract text content.
+            content = message.content or ""
 
-            if not content:
+            # Extract tool calls.
+            raw_tool_calls = getattr(
+                message,
+                "tool_calls",
+                None,
+            )
+
+            tool_calls = parse_groq_tool_calls(
+                raw_tool_calls
+            )
+
+            # A response may contain tool calls without text.
+            if not content and not tool_calls:
                 raise ProviderError(
                     "Groq returned an empty response."
                 )
 
+            # Extract token usage.
             usage = {}
 
             if response.usage:
                 usage = {
-                    "prompt_tokens": response.usage.prompt_tokens,
-                    "completion_tokens": response.usage.completion_tokens,
-                    "total_tokens": response.usage.total_tokens
+                    "prompt_tokens": (
+                        response.usage.prompt_tokens
+                    ),
+                    "completion_tokens": (
+                        response.usage.completion_tokens
+                    ),
+                    "total_tokens": (
+                        response.usage.total_tokens
+                    ),
                 }
 
             return GenerationResult(
@@ -181,7 +233,8 @@ class GroqProvider(BaseProvider):
                 model=model_id,
                 usage=usage,
                 finish_reason=choice.finish_reason,
-                rate_limits=rate_limits
+                rate_limits=rate_limits,
+                tool_calls=tool_calls,
             )
 
         except ProviderError:
@@ -211,11 +264,19 @@ class GroqProvider(BaseProvider):
     @staticmethod
     def _raise_provider_error(exc):
 
-        status_code = getattr(exc, "status_code", None)
+        status_code = getattr(
+            exc,
+            "status_code",
+            None,
+        )
 
         if status_code == 429:
 
-            response = getattr(exc, "response", None)
+            response = getattr(
+                exc,
+                "response",
+                None,
+            )
 
             headers = (
                 response.headers
@@ -223,45 +284,59 @@ class GroqProvider(BaseProvider):
                 else {}
             )
 
-            retry_after = headers.get("retry-after")
+            retry_after = headers.get(
+                "retry-after"
+            )
 
             retry_after_seconds = None
 
             if retry_after is not None:
                 try:
-                    retry_after_seconds = float(retry_after)
+                    retry_after_seconds = float(
+                        retry_after
+                    )
                 except (ValueError, TypeError):
                     pass
 
             rate_limit_headers = (
-                GroqProvider._extract_rate_limits(headers)
+                GroqProvider._extract_rate_limits(
+                    headers
+                )
             )
 
             raise RateLimitError(
                 str(exc),
                 retry_after_seconds=retry_after_seconds,
-                rate_limit_headers=rate_limit_headers
+                rate_limit_headers=rate_limit_headers,
             ) from exc
 
         if status_code in (401, 403):
-            raise AuthenticationError(str(exc)) from exc
+            raise AuthenticationError(
+                str(exc)
+            ) from exc
 
         if status_code == 404:
-            raise ModelUnavailableError(str(exc)) from exc
+            raise ModelUnavailableError(
+                str(exc)
+            ) from exc
 
         if (
             isinstance(status_code, int)
             and status_code >= 500
         ):
-            raise TemporaryProviderError(str(exc)) from exc
+            raise TemporaryProviderError(
+                str(exc)
+            ) from exc
 
         if isinstance(
             exc,
             (
                 groq.APIConnectionError,
-                groq.APITimeoutError
-            )
+                groq.APITimeoutError,
+            ),
         ):
-            raise TemporaryProviderError(str(exc)) from exc
+            raise TemporaryProviderError(
+                str(exc)
+            ) from exc
 
         raise ProviderError(str(exc)) from exc
