@@ -20,13 +20,21 @@ class ModelInfo:
 
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    # Capability verification:
-    # True  = verified supported
+    # True = verified supported
     # False = verified unsupported
-    # None  = unknown or not verified
+    # None = unknown or not verified
     capability_status: dict[str, bool | None] = field(
         default_factory=dict
     )
+
+
+@dataclass
+class ToolCall:
+    """A tool call requested by an LLM."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any]
 
 
 @dataclass
@@ -39,15 +47,29 @@ class GenerationRequest:
     max_output_tokens: int | None = None
     response_schema: dict[str, Any] | None = None
 
+    # Optional conversation history for tool-calling workflows.
+    messages: list[dict[str, Any]] | None = None
+
+    # Optional tool definitions in provider-compatible format.
+    tools: list[dict[str, Any]] | None = None
+
+    # Optional tool-selection setting.
+    tool_choice: str | dict[str, Any] | None = None
+
 
 @dataclass
 class GenerationResult:
+    """Standard response returned by any LLM provider."""
+
     content: str
     provider: str
     model: str
     usage: dict[str, int] = field(default_factory=dict)
     finish_reason: str | None = None
     rate_limits: dict[str, Any] = field(default_factory=dict)
+
+    # Tool calls requested by the model.
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 class ProviderError(Exception):
@@ -60,7 +82,7 @@ class RateLimitError(ProviderError):
         self,
         message: str,
         retry_after_seconds: float | None = None,
-        rate_limit_headers: dict[str, str] | None = None
+        rate_limit_headers: dict[str, str] | None = None,
     ):
         super().__init__(message)
 
@@ -104,7 +126,7 @@ class BaseProvider(ABC):
     async def generate(
         self,
         model_id: str,
-        request: GenerationRequest
+        request: GenerationRequest,
     ) -> GenerationResult:
         """Generate a response using the selected model."""
         pass
