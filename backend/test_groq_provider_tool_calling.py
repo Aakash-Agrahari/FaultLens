@@ -39,14 +39,14 @@ async def test_groq_tool_call_response():
     )
 
     # Mock the API response wrapper
-    mocked_raw_response = MagicMock()
+    mocked_raw_response = AsyncMock()
 
     mocked_raw_response.headers = {}
     mocked_raw_response.parse.return_value = mocked_response
 
     # Replace the provider's API call
-    provider.client.chat.completions.with_raw_response.create = (
-        MagicMock(return_value=mocked_raw_response)
+    provider._client.chat.completions.with_raw_response.create = (
+        AsyncMock(return_value=mocked_raw_response)
     )
 
     request = GenerationRequest(
