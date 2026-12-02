@@ -1,0 +1,25 @@
+INCIDENT REPORT: Database Connection Failure
+
+Incident ID: 101
+
+At 10:30 AM, the application started experiencing
+database connection timeouts.
+
+The application logs showed repeated errors:
+Connection pool exhausted.
+Database connection timeout.
+Unable to acquire database connection.
+
+At 10:35 AM, the engineering team investigated
+the database connection pool configuration.
+
+The maximum connection pool size was configured
+as 5, which was insufficient for the current traffic.
+
+At 10:45 AM, the team increased the connection
+pool size to 20.
+
+After the configuration change, database
+connections returned to normal.
+
+The incident was resolved at 10:50 AM.
