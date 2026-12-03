@@ -1,9 +1,8 @@
-
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 
 
-# 1. Define shared state
+#Define shared state
 class InvestigationState(TypedDict):
     incident_id: str
     logs: list[str]
@@ -12,7 +11,7 @@ class InvestigationState(TypedDict):
     report: str
 
 
-# 2. First node: Analyze logs
+#First node: Analyze logs
 def analyze_logs(state: InvestigationState):
     print("\nAnalyzing logs...")
 
@@ -23,7 +22,7 @@ def analyze_logs(state: InvestigationState):
     }
 
 
-# 3. Routing function: Decide the next node
+#Routing function: Decide the next node
 def route_after_analysis(state: InvestigationState):
     print("\nChecking whether additional investigation is needed...")
 
@@ -35,7 +34,7 @@ def route_after_analysis(state: InvestigationState):
     return "generate_report"
 
 
-# 4. Second node: Perform additional checks
+#Second node: Perform additional checks
 def extra_checks(state: InvestigationState):
     print("\nRunning additional checks...")
 
@@ -49,7 +48,7 @@ def extra_checks(state: InvestigationState):
     }
 
 
-# 5. Third node: Generate report
+#Third node: Generate report
 def generate_report(state: InvestigationState):
     print("\nGenerating investigation report...")
 
@@ -64,21 +63,21 @@ def generate_report(state: InvestigationState):
     }
 
 
-# 6. Create graph
+#Create graph
 builder = StateGraph(InvestigationState)
 
 
-# 7. Register nodes
+#Register nodes
 builder.add_node("analyze_logs", analyze_logs)
 builder.add_node("extra_checks", extra_checks)
 builder.add_node("generate_report", generate_report)
 
 
-# 8. Add normal edge
+#Add normal edge
 builder.add_edge(START, "analyze_logs")
 
 
-# 9. Add conditional edge
+#Add conditional edge
 builder.add_conditional_edges(
     "analyze_logs",
     route_after_analysis,
@@ -89,19 +88,19 @@ builder.add_conditional_edges(
 )
 
 
-# 10. Connect additional checks to report
+#Connect additional checks to report
 builder.add_edge("extra_checks", "generate_report")
 
 
-# 11. End workflow
+#End workflow
 builder.add_edge("generate_report", END)
 
 
-# 12. Compile graph
+#Compile graph
 graph = builder.compile()
 
 
-# 13. Execute workflow
+#Execute workflow
 initial_state: InvestigationState = {
     "incident_id": "INC-102",
     "logs": [
@@ -117,6 +116,6 @@ initial_state: InvestigationState = {
 result = graph.invoke(initial_state)
 
 
-# 14. Display report
+#Display report
 print("\n========== FINAL REPORT ==========")
 print(result["report"])
