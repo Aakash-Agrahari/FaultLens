@@ -113,7 +113,7 @@ if graph.get_state(config).interrupts:
 
     # Offline simulation of a human decision
     human_decision = {
-        "approved": True
+        "approved": False # Change to True to simulate approval
     }
 
     print("\nHuman decision:", human_decision)
