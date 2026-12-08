@@ -1,12 +1,12 @@
-
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from app.ai.graph.state import InvestigationState
 from app.services.investigation_service import investigate_incident
+from app.services.ai_investigation_service import run_ai_investigation
 
 
 InvestigationRunner = Callable[
@@ -14,14 +14,13 @@ InvestigationRunner = Callable[
     dict[str, Any]
 ]
 
+AIInvestigationRunner = Callable[
+    [Session, UUID],
+    Awaitable[dict[str, Any]]
+]
 
-def validate_input(
-    state: InvestigationState
-) -> dict[str, Any]:
-    """
-    Validate the incident ID before investigation starts.
-    """
 
+def validate_input(state: InvestigationState) -> dict[str, Any]:
     incident_id = state.get("incident_id")
 
     if incident_id is None:
@@ -33,32 +32,20 @@ def validate_input(
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("Invalid incident_id") from exc
 
-    return {
-        "incident_id": incident_id
-    }
+    return {"incident_id": incident_id}
 
 
 def create_rule_based_analysis_node(
     db: Session,
     investigation_runner: InvestigationRunner = investigate_incident
 ):
-    """
-    Create a node that runs the existing rule-based analysis.
-
-    The database session is captured by this node factory.
-    It is deliberately not stored in graph state.
-    """
-
     def run_rule_based_analysis(
         state: InvestigationState
     ) -> dict[str, Any]:
 
         incident_id = state["incident_id"]
 
-        report = investigation_runner(
-            db,
-            incident_id
-        )
+        report = investigation_runner(db, incident_id)
 
         return {
             "investigation_report": report
@@ -67,27 +54,50 @@ def create_rule_based_analysis_node(
     return run_rule_based_analysis
 
 
+def create_ai_investigation_node(
+    db: Session,
+    ai_runner: AIInvestigationRunner = run_ai_investigation
+):
+    async def run_ai_analysis(
+        state: InvestigationState
+    ) -> dict[str, Any]:
+
+        incident_id = state.get("incident_id")
+
+        if incident_id is None:
+            raise ValueError("incident_id is required")
+
+        if not isinstance(incident_id, UUID):
+            raise ValueError("incident_id must be a UUID")
+
+        result = await ai_runner(db, incident_id)
+
+        if not isinstance(result, dict):
+            raise ValueError(
+                "AI investigation must return a dictionary"
+            )
+
+        return {
+            "ai_investigation_result": result
+        }
+
+    return run_ai_analysis
+
+
 def finalize_investigation(
     state: InvestigationState
 ) -> dict[str, Any]:
-    """
-    Package the deterministic investigation result.
-    """
 
     report = state.get("investigation_report")
 
     if report is None:
-        raise ValueError(
-            "Investigation report is missing"
-        )
+        raise ValueError("Investigation report is missing")
 
     return {
         "status": "completed",
         "result": {
             "incident_id": str(state["incident_id"]),
-            "generated_at": datetime.now(
-                timezone.utc
-            ).isoformat(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "investigation": report
         }
     }
