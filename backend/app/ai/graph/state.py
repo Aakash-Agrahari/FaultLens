@@ -11,6 +11,8 @@ class InvestigationState(TypedDict, total=False):
 
     investigation_report: dict[str, Any]
 
+    ai_investigation_result: dict[str, Any]
+
     result: dict[str, Any]
 
     status: str
