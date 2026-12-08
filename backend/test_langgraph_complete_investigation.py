@@ -1,10 +1,14 @@
+
 from typing import TypedDict
 
 from langgraph.graph import StateGraph, START, END
 from langgraph.store.memory import InMemoryStore
 
 
-#MAIN INVESTIGATION STATE
+# =========================================
+# 1. MAIN INVESTIGATION STATE
+# =========================================
+
 class InvestigationState(TypedDict):
     incident_id: str
     logs: list[str]
@@ -20,7 +24,10 @@ class InvestigationState(TypedDict):
     final_report: str
 
 
-#CREATE LONG-TERM MEMORY
+# =========================================
+# 2. CREATE LONG-TERM MEMORY
+# =========================================
+
 store = InMemoryStore()
 
 namespace = ("faultlens", "incident_history")
@@ -52,7 +59,10 @@ store.put(
 )
 
 
-#RULE-BASED CHECKS
+# =========================================
+# 3. RULE-BASED CHECKS
+# =========================================
+
 def rule_based_checks(state: InvestigationState):
 
     print("\n[Main Graph] Running rule-based checks...")
@@ -78,7 +88,10 @@ def rule_based_checks(state: InvestigationState):
     }
 
 
-#LOG ANALYSIS SUBGRAPH
+# =========================================
+# 4. LOG ANALYSIS SUBGRAPH
+# =========================================
+
 class LogState(TypedDict):
     logs: list[str]
     log_findings: str
@@ -128,7 +141,10 @@ def run_log_subgraph(state: InvestigationState):
     }
 
 
-#DATABASE ANALYSIS SUBGRAPH
+# =========================================
+# 5. DATABASE ANALYSIS SUBGRAPH
+# =========================================
+
 class DatabaseState(TypedDict):
     logs: list[str]
     database_findings: str
@@ -182,7 +198,21 @@ def run_database_subgraph(state: InvestigationState):
     }
 
 
-#RETRIEVE HISTORICAL INCIDENTS
+# =========================================
+# 6. SYNCHRONIZATION NODE
+# =========================================
+
+def wait_for_analysis(state: InvestigationState):
+
+    print("\n[Main Graph] Both analysis branches completed.")
+
+    return {}
+
+
+# =========================================
+# 7. RETRIEVE HISTORICAL INCIDENTS
+# =========================================
+
 def retrieve_history(state: InvestigationState):
 
     print("\n[Main Graph] Retrieving historical incidents...")
@@ -217,7 +247,10 @@ def retrieve_history(state: InvestigationState):
     }
 
 
-#COMBINE INVESTIGATION FINDINGS
+# =========================================
+# 8. COMBINE INVESTIGATION FINDINGS
+# =========================================
+
 def combine_findings(state: InvestigationState):
 
     print("\n[Main Graph] Combining investigation findings...")
@@ -228,13 +261,17 @@ def combine_findings(state: InvestigationState):
 
         root_cause = "Database connection pool exhausted"
 
-        recommendation = "Review and increase database connection pool capacity"
+        recommendation = (
+            "Review and increase database connection pool capacity"
+        )
 
     elif "timeout" in database_finding.lower():
 
         root_cause = "Database connection timeout"
 
-        recommendation = "Check database connectivity and response times"
+        recommendation = (
+            "Check database connectivity and response times"
+        )
 
     elif state["previous_incidents"]:
 
@@ -254,7 +291,10 @@ def combine_findings(state: InvestigationState):
     }
 
 
-#GENERATE FINAL REPORT
+# =========================================
+# 9. GENERATE FINAL REPORT
+# =========================================
+
 def generate_report(state: InvestigationState):
 
     print("\n[Main Graph] Generating final report...")
@@ -291,49 +331,112 @@ Recommendation:
     }
 
 
-#BUILD MAIN LANGGRAPH
+# =========================================
+# 10. BUILD MAIN LANGGRAPH
+# =========================================
+
 builder = StateGraph(InvestigationState)
 
-builder.add_node("rule_based_checks", rule_based_checks)
-
-builder.add_node("log_analysis", run_log_subgraph)
-
-builder.add_node("database_analysis", run_database_subgraph)
-
-builder.add_node("retrieve_history", retrieve_history)
-
-builder.add_node("combine_findings", combine_findings)
-
-builder.add_node("generate_report", generate_report)
-
-
-# Workflow edges
-
-builder.add_edge(START, "rule_based_checks")
-
-# Execute both analysis subgraphs after rule checks.
-builder.add_edge(
+builder.add_node(
     "rule_based_checks",
-    ["log_analysis", "database_analysis"]
+    rule_based_checks
 )
 
-# Wait for both analysis branches before continuing.
+builder.add_node(
+    "log_analysis",
+    run_log_subgraph
+)
+
+builder.add_node(
+    "database_analysis",
+    run_database_subgraph
+)
+
+builder.add_node(
+    "wait_for_analysis",
+    wait_for_analysis
+)
+
+builder.add_node(
+    "retrieve_history",
+    retrieve_history
+)
+
+builder.add_node(
+    "combine_findings",
+    combine_findings
+)
+
+builder.add_node(
+    "generate_report",
+    generate_report
+)
+
+
+# =========================================
+# 11. CONNECT GRAPH NODES
+# =========================================
+
 builder.add_edge(
-    ["log_analysis", "database_analysis"],
+    START,
+    "rule_based_checks"
+)
+
+# Start both branches after rule-based checks.
+builder.add_edge(
+    "rule_based_checks",
+    "log_analysis"
+)
+
+builder.add_edge(
+    "rule_based_checks",
+    "database_analysis"
+)
+
+# Synchronize after both branches complete.
+builder.add_edge(
+    "log_analysis",
+    "wait_for_analysis"
+)
+
+builder.add_edge(
+    "database_analysis",
+    "wait_for_analysis"
+)
+
+# Continue with historical retrieval.
+builder.add_edge(
+    "wait_for_analysis",
     "retrieve_history"
 )
 
-builder.add_edge("retrieve_history", "combine_findings")
+builder.add_edge(
+    "retrieve_history",
+    "combine_findings"
+)
 
-builder.add_edge("combine_findings", "generate_report")
+builder.add_edge(
+    "combine_findings",
+    "generate_report"
+)
 
-builder.add_edge("generate_report", END)
+builder.add_edge(
+    "generate_report",
+    END
+)
 
+
+# =========================================
+# 12. COMPILE GRAPH
+# =========================================
 
 graph = builder.compile()
 
 
-#EXECUTE INVESTIGATION
+# =========================================
+# 13. INITIAL INCIDENT STATE
+# =========================================
+
 initial_state = {
     "incident_id": "INC-114",
 
@@ -355,10 +458,17 @@ initial_state = {
 }
 
 
+# =========================================
+# 14. EXECUTE INVESTIGATION
+# =========================================
+
 print("========== STARTING FAULTLENS ==========")
 
 result = graph.invoke(initial_state)
 
 
-#DISPLAY FINAL RESULT
+# =========================================
+# 15. DISPLAY FINAL RESULT
+# =========================================
+
 print(result["final_report"])
