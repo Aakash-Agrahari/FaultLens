@@ -207,11 +207,19 @@ def mark_investigation_failed(
         raise
 
 
-async def run_ai_investigation(db: Session, incident_id: UUID):
+async def run_ai_investigation(
+    db: Session,
+    incident_id: UUID,
+    investigation_report: dict | None = None
+):
     """Run an AI investigation and persist its result."""
 
     # Prepare evidence and verify that the incident exists.
-    prompts = prepare_ai_investigation(db, incident_id)
+    prompts = prepare_ai_investigation(
+        db,
+        incident_id,
+        investigation_report=investigation_report
+    )
 
     # Create and commit the pending investigation before provider calls.
     investigation = IncidentInvestigation(
