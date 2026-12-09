@@ -1,3 +1,4 @@
+
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 from uuid import UUID
@@ -15,7 +16,7 @@ InvestigationRunner = Callable[
 ]
 
 AIInvestigationRunner = Callable[
-    [Session, UUID],
+    [Session, UUID, dict[str, Any]],
     Awaitable[dict[str, Any]]
 ]
 
@@ -63,6 +64,7 @@ def create_ai_investigation_node(
     ) -> dict[str, Any]:
 
         incident_id = state.get("incident_id")
+        report = state.get("investigation_report")
 
         if incident_id is None:
             raise ValueError("incident_id is required")
@@ -70,7 +72,17 @@ def create_ai_investigation_node(
         if not isinstance(incident_id, UUID):
             raise ValueError("incident_id must be a UUID")
 
-        result = await ai_runner(db, incident_id)
+        if report is None:
+            raise ValueError("investigation_report is required")
+
+        if not isinstance(report, dict):
+            raise ValueError("investigation_report must be a dictionary")
+
+        result = await ai_runner(
+            db,
+            incident_id,
+            report
+        )
 
         if not isinstance(result, dict):
             raise ValueError(
@@ -98,6 +110,9 @@ def finalize_investigation(
         "result": {
             "incident_id": str(state["incident_id"]),
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "investigation": report
+            "investigation": report,
+            "ai_investigation": state.get(
+                "ai_investigation_result"
+            )
         }
     }
