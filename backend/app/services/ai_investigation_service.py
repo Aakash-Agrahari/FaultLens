@@ -41,7 +41,11 @@ def serialize_log_entry(entry):
     }
 
 
-def prepare_ai_investigation(db: Session, incident_id: UUID):
+def prepare_ai_investigation(
+    db: Session,
+    incident_id: UUID,
+    investigation_report: dict | None = None
+):
     """Prepare incident evidence and provider-independent prompts."""
 
     incident = db.get(Incident, incident_id)
@@ -52,7 +56,11 @@ def prepare_ai_investigation(db: Session, incident_id: UUID):
             detail="Incident not found"
         )
 
-    report = investigate_incident(db, incident_id)
+    report = (
+        investigation_report
+        if investigation_report is not None
+        else investigate_incident(db, incident_id)
+    )
 
     incident_context = {
         "title": incident.title,
