@@ -1,23 +1,29 @@
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable
-import copy
 
 
 @dataclass
 class RegisteredTool:
-    """Represents a tool registered with FaultLens."""
+    """Represents a registered FaultLens tool."""
 
     name: str
     description: str
     parameters: dict[str, Any]
     function: Callable
 
+    # Execution safety metadata.
+    read_only: bool = True
+    requires_approval: bool = False
+    timeout_seconds: float = 10.0
+
 
 class ToolRegistry:
     """
     Central registry for tools available to FaultLens AI agents.
 
-    Stores tool definitions and their executable Python functions.
+    Stores provider-neutral tool definitions, executable functions,
+    and execution-safety metadata.
     """
 
     def __init__(self):
@@ -29,10 +35,13 @@ class ToolRegistry:
         description: str,
         parameters: dict[str, Any],
         function: Callable,
+        read_only: bool = True,
+        requires_approval: bool = False,
+        timeout_seconds: float = 10.0,
     ) -> None:
         """Register a new tool."""
 
-        if not name or not name.strip():
+        if not isinstance(name, str) or not name.strip():
             raise ValueError("Tool name cannot be empty.")
 
         if name in self._tools:
@@ -50,11 +59,34 @@ class ToolRegistry:
                 "Tool parameters must be a dictionary."
             )
 
+        if not isinstance(read_only, bool):
+            raise ValueError("read_only must be a boolean.")
+
+        if not isinstance(requires_approval, bool):
+            raise ValueError(
+                "requires_approval must be a boolean."
+            )
+
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or timeout_seconds <= 0
+        ):
+            raise ValueError(
+                "timeout_seconds must be a positive number."
+            )
+
+        if not isinstance(description, str):
+            raise ValueError("Tool description must be a string.")
+
         self._tools[name] = RegisteredTool(
             name=name,
             description=description,
-            parameters=copy.deepcopy(parameters),
+            parameters=deepcopy(parameters),
             function=function,
+            read_only=read_only,
+            requires_approval=requires_approval,
+            timeout_seconds=float(timeout_seconds),
         )
 
     def get_tool(self, name: str) -> RegisteredTool:
@@ -71,32 +103,28 @@ class ToolRegistry:
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
         """
-        Return tool definitions in a provider-neutral format.
+        Return provider-neutral definitions.
 
-        These definitions can be converted into Groq or Gemini
-        formats by their respective provider adapters.
+        Execution-safety metadata is deliberately excluded
+        from definitions sent to the LLM.
         """
 
-        definitions = []
-
-        for tool in self._tools.values():
-            definitions.append(
-                {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": copy.deepcopy(tool.parameters),
-                }
-            )
-
-        return definitions
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": deepcopy(tool.parameters),
+            }
+            for tool in self._tools.values()
+        ]
 
     def get_tool_names(self) -> list[str]:
-        """Return the names of all registered tools."""
+        """Return registered tool names."""
 
         return list(self._tools.keys())
 
     def has_tool(self, name: str) -> bool:
-        """Check whether a tool is registered."""
+        """Check whether a tool exists."""
 
         return name in self._tools
 
