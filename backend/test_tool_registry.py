@@ -87,5 +87,79 @@ def test_tool_registry():
     print("\nAll Tool Registry tests passed!")
 
 
+
+def test_tool_safety_metadata_defaults():
+    registry = ToolRegistry()
+
+    registry.register(
+        name="search_logs",
+        description="Search logs.",
+        parameters={"type": "object", "properties": {}},
+        function=search_logs,
+    )
+
+    tool = registry.get_tool("search_logs")
+
+    assert tool.read_only is True
+    assert tool.requires_approval is False
+    assert tool.timeout_seconds == 10.0
+
+
+def test_tool_safety_metadata_custom_values():
+    registry = ToolRegistry()
+
+    registry.register(
+        name="restart_service",
+        description="Restart a service.",
+        parameters={"type": "object", "properties": {}},
+        function=search_logs,
+        read_only=False,
+        requires_approval=True,
+        timeout_seconds=30,
+    )
+
+    tool = registry.get_tool("restart_service")
+
+    assert tool.read_only is False
+    assert tool.requires_approval is True
+    assert tool.timeout_seconds == 30.0
+
+
+def test_safety_metadata_not_exposed_to_llm():
+    registry = ToolRegistry()
+
+    registry.register(
+        name="restart_service",
+        description="Restart a service.",
+        parameters={"type": "object", "properties": {}},
+        function=search_logs,
+        read_only=False,
+        requires_approval=True,
+    )
+
+    definition = registry.get_tool_definitions()[0]
+
+    assert "read_only" not in definition
+    assert "requires_approval" not in definition
+    assert "timeout_seconds" not in definition
+
+
+def test_invalid_timeout_rejected():
+    registry = ToolRegistry()
+
+    try:
+        registry.register(
+            name="search_logs",
+            description="Search logs.",
+            parameters={"type": "object", "properties": {}},
+            function=search_logs,
+            timeout_seconds=0,
+        )
+        assert False, "Invalid timeout was accepted."
+    except ValueError:
+        pass
+
+
+
 if __name__ == "__main__":
     test_tool_registry()
