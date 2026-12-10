@@ -9,7 +9,7 @@ def create_fake_ai_result(incident_id):
         "incident_id": str(incident_id),
         "status": "completed",
         "analysis": {
-            "root_cause": "Database connection timeout",
+            "likely_root_cause": "Database connection timeout",
             "confidence": 0.92,
             "explanation": "The database became unavailable.",
             "supporting_evidence": [
