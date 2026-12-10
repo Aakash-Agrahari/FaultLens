@@ -22,7 +22,7 @@ class FakeDB:
     def __init__(self):
         self.incident = SimpleNamespace(
             id=None,
-            title="Test incident",
+            title="Test incident"
         )
 
     def get(self, model, incident_id):
