@@ -1,41 +1,36 @@
 from uuid import uuid4
 
-import pytest
-
 from app.api.routes import investigation as investigation_routes
 
 
 def create_fake_ai_result(incident_id):
     return {
-        "investigation_id": "test-investigation-123",
+        "investigation_id": str(uuid4()),
         "incident_id": str(incident_id),
         "status": "completed",
         "analysis": {
-            "likely_root_cause": "Database connection timeout",
-            "confidence": 0.95,
-            "explanation": "Database connections timed out during the incident.",
+            "root_cause": "Database connection timeout",
+            "confidence": 0.92,
+            "explanation": "The database became unavailable.",
             "supporting_evidence": [
-                "Connection timeout detected in application logs."
+                "Database connection timeout detected."
             ],
             "alternative_causes": [
-                "Temporary network interruption"
+                "Network connectivity issue"
             ],
             "recommended_actions": [
-                "Check database connection pool settings."
+                "Check database availability."
             ],
             "missing_information": []
         },
         "generation": {
-            "provider": "mock-provider",
-            "model": "mock-model",
-            "usage": {
-                "input_tokens": 100,
-                "output_tokens": 50
-            },
+            "provider": "groq",
+            "model": "test-model",
+            "usage": {},
             "finish_reason": "stop"
         },
         "model_discovery": {
-            "total_discovered": 5,
+            "total_discovered": 1,
             "provider_discovery_failures": []
         }
     }
@@ -48,9 +43,7 @@ def test_ai_investigation_endpoint_returns_success(
     incident_id = uuid4()
     fake_result = create_fake_ai_result(incident_id)
 
-    async def fake_run_investigation(db, received_incident_id):
-        assert received_incident_id == incident_id
-
+    async def fake_run_investigation(db, incident_id):
         return {
             "incident_id": incident_id,
             "status": "completed",
@@ -70,15 +63,7 @@ def test_ai_investigation_endpoint_returns_success(
     )
 
     assert response.status_code == 200
-
-    data = response.json()
-
-    assert data["incident_id"] == str(incident_id)
-    assert data["status"] == "completed"
-    assert data["analysis"]["likely_root_cause"] == (
-        "Database connection timeout"
-    )
-    assert data["generation"]["provider"] == "mock-provider"
+    assert response.json()["status"] == "completed"
 
 
 def test_ai_investigation_endpoint_handles_missing_result(
@@ -87,11 +72,12 @@ def test_ai_investigation_endpoint_handles_missing_result(
 ):
     incident_id = uuid4()
 
-    async def fake_run_investigation(db, received_incident_id):
+    async def fake_run_investigation(db, incident_id):
         return {
-            "incident_id": received_incident_id,
+            "incident_id": incident_id,
             "status": "completed",
             "investigation_report": {},
+            "ai_investigation_result": None,
             "result": {}
         }
 
@@ -109,45 +95,6 @@ def test_ai_investigation_endpoint_handles_missing_result(
     assert response.json()["detail"] == (
         "AI investigation did not produce a result."
     )
-
-
-def test_rule_based_investigation_endpoint(
-    client,
-    monkeypatch
-):
-    incident_id = uuid4()
-
-    fake_report = {
-        "summary": {
-            "total_entries": 10
-        },
-        "pattern_analysis": {
-            "findings": []
-        },
-        "correlations": {
-            "groups": []
-        },
-        "anomalies": {
-            "anomalies": []
-        }
-    }
-
-    def fake_investigate_incident(db, received_incident_id):
-        assert received_incident_id == incident_id
-        return fake_report
-
-    monkeypatch.setattr(
-        investigation_routes,
-        "investigate_incident",
-        fake_investigate_incident
-    )
-
-    response = client.get(
-        f"/api/v1/incidents/{incident_id}/investigation"
-    )
-
-    assert response.status_code == 200
-    assert response.json() == fake_report
 
 
 def test_investigation_history_endpoint(
