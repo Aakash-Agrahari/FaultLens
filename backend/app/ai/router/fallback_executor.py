@@ -1,5 +1,4 @@
-
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from app.ai.providers.base import (
@@ -26,10 +25,16 @@ class FallbackExecutionError(Exception):
     def __init__(self, attempts: list[FallbackAttempt]):
         self.attempts = attempts
 
-        message = (
-            "All available model candidates failed. "
-            f"Total attempts: {len(attempts)}."
-        )
+        if not attempts:
+            message = (
+                "No eligible model candidates were found "
+                "for the requested capabilities."
+            )
+        else:
+            message = (
+                "All available model candidates failed. "
+                f"Total attempts: {len(attempts)}."
+            )
 
         super().__init__(message)
 
@@ -40,17 +45,50 @@ class FallbackExecutor:
         self.selector = selector
         self.executor = model_executor
 
+    @staticmethod
+    def _resolve_requirements(
+        request: GenerationRequest,
+        requirements: ModelRequirements | None,
+    ) -> ModelRequirements:
+        """
+        Resolve model requirements for this generation request.
+
+        Tool-calling requests require verified tool_calling
+        capability. Existing caller requirements are preserved.
+        """
+
+        if requirements is None:
+            requirements = ModelRequirements()
+
+        if not request.tools:
+            return requirements
+
+        verified_capabilities = set(
+            requirements.require_verified_capabilities
+        )
+
+        verified_capabilities.add("tool_calling")
+
+        return replace(
+            requirements,
+            require_verified_capabilities=verified_capabilities,
+        )
+
     async def generate(
         self,
         request: GenerationRequest,
         requirements: ModelRequirements | None = None,
         estimated_input_tokens: int | None = None,
         max_attempts: int | None = None,
-        result_validator: Callable[[GenerationResult], None] | None = None,
+        result_validator: Callable[
+            [GenerationResult], None
+        ] | None = None,
     ) -> GenerationResult:
 
-        if requirements is None:
-            requirements = ModelRequirements()
+        requirements = self._resolve_requirements(
+            request=request,
+            requirements=requirements,
+        )
 
         reserved_output_tokens = request.max_output_tokens or 0
 
@@ -91,7 +129,6 @@ class FallbackExecutor:
                     request=request,
                 )
 
-                # Validate the generated content before accepting it.
                 if result_validator is not None:
                     result_validator(result)
 
