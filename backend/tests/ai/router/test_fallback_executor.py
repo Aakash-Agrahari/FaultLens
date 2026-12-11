@@ -1,9 +1,8 @@
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
 import pytest
+from unittest.mock import AsyncMock, MagicMock
+from types import SimpleNamespace
 
-from app.ai.providers.base import GenerationRequest
+from app.ai.providers.base import GenerationRequest, GenerationResult
 from app.ai.router.fallback_executor import (
     FallbackExecutor,
     FallbackExecutionError,
@@ -11,157 +10,145 @@ from app.ai.router.fallback_executor import (
 from app.ai.router.model_eligibility import ModelRequirements
 
 
-def make_candidate(provider="groq", model_id="test-model"):
-    return SimpleNamespace(
-        provider=provider,
-        model_id=model_id,
-    )
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
 
 
-class FakeSelector:
+def create_fallback_executor():
+    selector = MagicMock()
+    executor = AsyncMock()
 
-    def __init__(self, candidates=None):
-        self.candidates = candidates or []
-        self.received_requirements = None
+    fallback = FallbackExecutor(selector=selector)
+    fallback.executor = executor
 
-    def select_candidates(
-        self,
-        requirements,
-        estimated_input_tokens=None,
-        reserved_output_tokens=0,
-    ):
-        self.received_requirements = requirements
-        return self.candidates
+    return fallback, selector, executor
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_tool_request_requires_verified_tool_calling():
-    selector = FakeSelector()
-    fallback = FallbackExecutor(selector)
+    fallback, selector, executor = create_fallback_executor()
 
     request = GenerationRequest(
-        system_prompt="System",
-        user_prompt="Investigate",
-        tools=[
-            {
-                "type": "function",
-                "function": {
-                    "name": "search_logs",
-                    "description": "Search logs",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {},
-                    },
-                },
-            }
-        ],
-    )
-
-    resolved = fallback._resolve_requirements(request, None)
-
-    assert "tool_calling" in resolved.require_verified_capabilities
-    assert "content_generation" in resolved.required_capabilities
-
-
-def test_normal_request_does_not_require_tool_calling():
-    request = GenerationRequest(
-        system_prompt="System",
-        user_prompt="Explain an incident",
-    )
-
-    resolved = FallbackExecutor._resolve_requirements(
-        request,
-        None,
-    )
-
-    assert "tool_calling" not in resolved.require_verified_capabilities
-
-
-def test_existing_requirements_are_preserved():
-    request = GenerationRequest(
-        system_prompt="System",
-        user_prompt="Investigate",
+        system_prompt="Test system",
+        user_prompt="Test user",
         tools=[{"type": "function"}],
     )
 
-    original = ModelRequirements(
+    selector.select_candidates.return_value = []
+
+    with pytest.raises(FallbackExecutionError):
+        await fallback.generate(request)
+
+    requirements = selector.select_candidates.call_args.kwargs["requirements"]
+
+    assert "tool_calling" in requirements.require_verified_capabilities
+    executor.generate.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_normal_request_does_not_require_tool_calling():
+    fallback, selector, executor = create_fallback_executor()
+
+    request = GenerationRequest(
+        system_prompt="Test system",
+        user_prompt="Test user",
+    )
+
+    selector.select_candidates.return_value = []
+
+    with pytest.raises(FallbackExecutionError):
+        await fallback.generate(request)
+
+    requirements = selector.select_candidates.call_args.kwargs["requirements"]
+
+    assert "tool_calling" not in requirements.require_verified_capabilities
+    executor.generate.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_existing_requirements_are_preserved():
+    fallback, selector, executor = create_fallback_executor()
+
+    original_requirements = ModelRequirements(
         required_capabilities={"content_generation"},
         require_verified_capabilities={"structured_output"},
         minimum_context_window=8000,
         require_structured_output=True,
     )
 
-    resolved = FallbackExecutor._resolve_requirements(
-        request,
-        original,
-    )
-
-    assert resolved.require_verified_capabilities == {
-        "structured_output",
-        "tool_calling",
-    }
-
-    assert resolved.minimum_context_window == 8000
-    assert resolved.require_structured_output is True
-
-    # Original requirements must not be mutated.
-    assert original.require_verified_capabilities == {
-        "structured_output"
-    }
-
-
-@pytest.mark.asyncio
-async def test_no_eligible_models_prevents_api_execution():
-    selector = FakeSelector(candidates=[])
-    fallback = FallbackExecutor(selector)
-
-    fallback.executor.generate = AsyncMock()
-
     request = GenerationRequest(
-        system_prompt="System",
-        user_prompt="Investigate",
+        system_prompt="Test system",
+        user_prompt="Test user",
         tools=[{"type": "function"}],
     )
+
+    selector.select_candidates.return_value = []
+
+    with pytest.raises(FallbackExecutionError):
+        await fallback.generate(
+            request,
+            requirements=original_requirements,
+        )
+
+    updated_requirements = selector.select_candidates.call_args.kwargs[
+        "requirements"
+    ]
+
+    assert "content_generation" in updated_requirements.required_capabilities
+    assert "structured_output" in updated_requirements.require_verified_capabilities
+    assert "tool_calling" in updated_requirements.require_verified_capabilities
+    assert updated_requirements.minimum_context_window == 8000
+    assert updated_requirements.require_structured_output is True
+
+    # The original requirements object must remain unchanged.
+    assert "tool_calling" not in original_requirements.require_verified_capabilities
+
+
+@pytest.mark.anyio
+async def test_no_eligible_models_prevents_api_execution():
+    fallback, selector, executor = create_fallback_executor()
+
+    request = GenerationRequest(
+        system_prompt="Test system",
+        user_prompt="Test user",
+        tools=[{"type": "function"}],
+    )
+
+    selector.select_candidates.return_value = []
 
     with pytest.raises(FallbackExecutionError):
         await fallback.generate(request)
 
-    fallback.executor.generate.assert_not_called()
-
-    assert (
-        "tool_calling"
-        in selector.received_requirements.require_verified_capabilities
-    )
+    executor.generate.assert_not_called()
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_normal_request_keeps_existing_selection_behavior():
-    candidate = make_candidate()
-
-    selector = FakeSelector(candidates=[candidate])
-    fallback = FallbackExecutor(selector)
-
-    expected_result = SimpleNamespace(
-        provider="groq",
-        model="test-model",
-    )
-
-    fallback.executor.generate = AsyncMock(
-        return_value=expected_result
-    )
+    fallback, selector, executor = create_fallback_executor()
 
     request = GenerationRequest(
-        system_prompt="System",
-        user_prompt="Explain an incident",
+        system_prompt="Test system",
+        user_prompt="Test user",
     )
 
-    result = await fallback.generate(request)
-
-    assert result is expected_result
-
-    assert (
-        "tool_calling"
-        not in selector.received_requirements.require_verified_capabilities
+    candidate = SimpleNamespace(
+        provider="groq",
+        model_id="test-model",
     )
 
-    fallback.executor.generate.assert_awaited_once()
+    result = MagicMock(spec=GenerationResult)
+    result.content = "Test response"
+
+    selector.select_candidates.return_value = [candidate]
+    executor.generate.return_value = result
+
+    response = await fallback.generate(request)
+
+    assert response.content == "Test response"
+
+    executor.generate.assert_awaited_once_with(
+        provider_name="groq",
+        model_id="test-model",
+        request=request,
+    )
