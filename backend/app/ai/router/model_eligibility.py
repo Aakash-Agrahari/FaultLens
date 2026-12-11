@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass, field
 
 from app.ai.router.model_catalog import CatalogModel
@@ -9,6 +8,13 @@ class ModelRequirements:
     required_capabilities: set[str] = field(
         default_factory=lambda: {"content_generation"}
     )
+
+    # Capabilities in this set must have verified support.
+    # Unknown support is not sufficient.
+    require_verified_capabilities: set[str] = field(
+        default_factory=set
+    )
+
     minimum_context_window: int = 16000
     require_structured_output: bool = False
 
@@ -36,19 +42,53 @@ class ModelEligibilityEngine:
         reasons = []
         warnings = []
 
-        # Check required capabilities.
+        # Check normal required capabilities.
         for capability in requirements.required_capabilities:
 
-            capability_status = model.capability_status.get(capability)
+            capability_status = model.capability_status.get(
+                capability
+            )
 
             if capability_status is False:
                 reasons.append(
-                    f"Model is explicitly marked as not supporting {capability}."
+                    f"Model is explicitly marked as not supporting "
+                    f"{capability}."
                 )
 
-            elif capability_status is None and capability not in model.capabilities:
+            elif (
+                capability_status is None
+                and capability not in model.capabilities
+            ):
                 warnings.append(
                     f"Support for {capability} has not been verified."
+                )
+
+        # Check capabilities that must be verified.
+        for capability in requirements.require_verified_capabilities:
+
+            capability_status = model.capability_status.get(
+                capability
+            )
+
+            # Explicitly unsupported capabilities are ineligible.
+            if capability_status is False:
+                reason = (
+                    f"Model is explicitly marked as not supporting "
+                    f"{capability}."
+                )
+
+                if reason not in reasons:
+                    reasons.append(reason)
+
+            # A positive capability status or presence in the
+            # discovered capabilities set counts as verified support.
+            elif (
+                capability_status is not True
+                and capability not in model.capabilities
+            ):
+                reasons.append(
+                    f"Verified support for {capability} is required, "
+                    f"but its support is unknown."
                 )
 
         # Context window is a preference for model selection,
@@ -69,7 +109,8 @@ class ModelEligibilityEngine:
 
             if model.supports_structured_output is False:
                 reasons.append(
-                    "Model is explicitly marked as not supporting structured output."
+                    "Model is explicitly marked as not supporting "
+                    "structured output."
                 )
 
             elif model.supports_structured_output is None:
@@ -95,7 +136,10 @@ class ModelEligibilityEngine:
         results = []
 
         for catalog_model in catalog_models:
-            result = self.evaluate(catalog_model, requirements)
+            result = self.evaluate(
+                catalog_model,
+                requirements,
+            )
 
             if result.eligible:
                 results.append(result)
