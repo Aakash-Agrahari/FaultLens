@@ -2,11 +2,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ai.providers.base import (
-    GenerationResult,
-    ToolCall,
-)
+from app.ai.providers.base import GenerationResult, ToolCall
 from app.ai.tools.tool_calling_loop import ToolCallingLoop
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
 
 
 class FakeRegistry:
@@ -66,12 +68,10 @@ def make_registered_tool(
     )
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_loop_completes_after_tool_execution():
     responses = [
-        make_response(
-            tool_calls=[make_tool()]
-        ),
+        make_response(tool_calls=[make_tool()]),
         make_response("Investigation completed."),
     ]
 
@@ -103,7 +103,7 @@ async def test_loop_completes_after_tool_execution():
     assert result.messages[-1]["role"] == "assistant"
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_loop_stops_when_tool_requires_approval():
     tool_call = make_tool(
         name="restart_service",
@@ -137,7 +137,7 @@ async def test_loop_stops_when_tool_requires_approval():
     assert executor.executed == []
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_approval_required_tool_prevents_entire_batch_execution():
     read_tool = make_tool(
         name="search_logs",
@@ -177,7 +177,7 @@ async def test_approval_required_tool_prevents_entire_batch_execution():
     assert executor.executed == []
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_loop_stops_after_maximum_tool_rounds():
     responses = [
         make_response(
@@ -211,7 +211,7 @@ async def test_loop_stops_after_maximum_tool_rounds():
     assert result.response.tool_calls[0].id == "call-2"
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_loop_rejects_duplicate_tool_call_ids():
     calls = [
         make_tool(call_id="duplicate"),
@@ -236,7 +236,7 @@ async def test_loop_rejects_duplicate_tool_call_ids():
     assert executor.executed == []
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_loop_rejects_non_dictionary_arguments():
     invalid_call = SimpleNamespace(
         id="call-invalid",
@@ -262,7 +262,7 @@ async def test_loop_rejects_non_dictionary_arguments():
     assert executor.executed == []
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_loop_rejects_missing_tool_call_id():
     invalid_call = SimpleNamespace(
         id="",
