@@ -26,12 +26,20 @@ class ToolCallingResult:
         default_factory=list
     )
     stop_reason: str = "completed"
+    pending_approval_tool_calls: list[str] = field(
+        default_factory=list
+    )
+    error: str | None = None
 
 
 class ToolCallingLoop:
     """
     Coordinates LLM generation, tool execution,
     and conversation history.
+
+    max_iterations limits the number of tool-execution
+    rounds. A final generation call is allowed after
+    those rounds so the model can interpret the results.
     """
 
     def __init__(
@@ -54,6 +62,101 @@ class ToolCallingLoop:
         self.generate = generate
         self.max_iterations = max_iterations
 
+    def _validate_tool_calls(
+        self,
+        tool_calls: list[Any],
+    ) -> str | None:
+        """
+        Validate tool-call structure before processing
+        the batch.
+
+        Returns an error message if invalid.
+        """
+
+        seen_ids = set()
+
+        for tool_call in tool_calls:
+            call_id = getattr(tool_call, "id", None)
+            name = getattr(tool_call, "name", None)
+            arguments = getattr(tool_call, "arguments", None)
+
+            if not isinstance(call_id, str) or not call_id.strip():
+                return "Tool call is missing a valid ID."
+
+            if call_id in seen_ids:
+                return f"Duplicate tool call ID: {call_id}"
+
+            seen_ids.add(call_id)
+
+            if not isinstance(name, str) or not name.strip():
+                return f"Tool call {call_id} has an invalid name."
+
+            if not isinstance(arguments, dict):
+                return (
+                    f"Tool call {call_id} has invalid arguments. "
+                    "Expected a dictionary."
+                )
+
+        return None
+
+    def _requires_approval(
+        self,
+        tool_calls: list[Any],
+    ) -> list[str]:
+        """
+        Identify tools that require approval.
+
+        Approval is determined by server-side registry
+        metadata, never by the model.
+        """
+
+        pending_ids = []
+
+        for tool_call in tool_calls:
+            registered_tool = self.registry.get_tool(
+                tool_call.name
+            )
+
+            # Unknown tools are handled by ToolExecutor.
+            if registered_tool is None:
+                continue
+
+            if (
+                registered_tool.requires_approval
+                or not registered_tool.read_only
+            ):
+                pending_ids.append(tool_call.id)
+
+        return pending_ids
+
+    def _build_assistant_tool_message(
+        self,
+        response: GenerationResult,
+    ) -> dict[str, Any]:
+        """Convert provider-neutral tool calls into message format."""
+
+        assistant_tool_calls = []
+
+        for tool_call in response.tool_calls:
+            assistant_tool_calls.append(
+                {
+                    "id": tool_call.id,
+                    "type": "function",
+                    "function": {
+                        "name": tool_call.name,
+                        "arguments": json.dumps(
+                            tool_call.arguments
+                        ),
+                    },
+                }
+            )
+
+        return {
+            "role": "assistant",
+            "content": response.content or None,
+            "tool_calls": assistant_tool_calls,
+        }
+
     async def run(
         self,
         system_prompt: str,
@@ -67,11 +170,10 @@ class ToolCallingLoop:
             }
         ]
 
-        tool_results = []
+        tool_results: list[ToolExecutionResult] = []
         iterations = 0
 
-        while iterations < self.max_iterations:
-
+        while True:
             request = GenerationRequest(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
@@ -81,11 +183,17 @@ class ToolCallingLoop:
                 tool_choice="auto",
             )
 
-            # Ask the LLM to respond or request tools.
             response = await self.generate(request)
 
-            # No tool calls means the LLM has finished.
+            # No tool calls means the model has finished.
             if not response.tool_calls:
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": response.content,
+                    }
+                )
+
                 return ToolCallingResult(
                     response=response,
                     iterations=iterations,
@@ -94,36 +202,59 @@ class ToolCallingLoop:
                     stop_reason="completed",
                 )
 
-            iterations += 1
-
-            # Reconstruct the assistant tool-call message.
-            assistant_tool_calls = []
-
-            for tool_call in response.tool_calls:
-                assistant_tool_calls.append(
-                    {
-                        "id": tool_call.id,
-                        "type": "function",
-                        "function": {
-                            "name": tool_call.name,
-                            "arguments": json.dumps(
-                                tool_call.arguments
-                            ),
-                        },
-                    }
-                )
-
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": response.content or None,
-                    "tool_calls": assistant_tool_calls,
-                }
+            # Validate the complete batch before processing it.
+            validation_error = self._validate_tool_calls(
+                response.tool_calls
             )
 
-            # Execute every requested tool.
-            for tool_call in response.tool_calls:
+            if validation_error:
+                return ToolCallingResult(
+                    response=response,
+                    iterations=iterations,
+                    tool_results=tool_results,
+                    messages=messages,
+                    stop_reason="invalid_tool_call",
+                    error=validation_error,
+                )
 
+            # Do not execute additional tools after the
+            # configured number of tool-execution rounds.
+            if iterations >= self.max_iterations:
+                return ToolCallingResult(
+                    response=response,
+                    iterations=iterations,
+                    tool_results=tool_results,
+                    messages=messages,
+                    stop_reason="max_iterations",
+                )
+
+            # Check approval for the entire batch before
+            # executing any tool in that batch.
+            pending_approval_ids = self._requires_approval(
+                response.tool_calls
+            )
+
+            if pending_approval_ids:
+                messages.append(
+                    self._build_assistant_tool_message(response)
+                )
+
+                return ToolCallingResult(
+                    response=response,
+                    iterations=iterations,
+                    tool_results=tool_results,
+                    messages=messages,
+                    stop_reason="approval_required",
+                    pending_approval_tool_calls=pending_approval_ids,
+                )
+
+            # Record the assistant's tool requests.
+            messages.append(
+                self._build_assistant_tool_message(response)
+            )
+
+            # Execute the requested tools.
+            for tool_call in response.tool_calls:
                 execution_result = await self.executor.execute(
                     tool_call
                 )
@@ -147,10 +278,4 @@ class ToolCallingLoop:
                     }
                 )
 
-        return ToolCallingResult(
-            response=None,
-            iterations=iterations,
-            tool_results=tool_results,
-            messages=messages,
-            stop_reason="max_iterations",
-        )
+            iterations += 1
