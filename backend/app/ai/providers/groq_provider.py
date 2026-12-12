@@ -42,6 +42,7 @@ class GroqProvider(BaseProvider):
     def is_configured(self):
         return bool(self._api_key)
 
+    
     async def list_models(self) -> list[ModelInfo]:
 
         if not self._client:
@@ -65,13 +66,25 @@ class GroqProvider(BaseProvider):
                     ModelInfo(
                         id=model_id,
                         display_name=model_id,
-                        capabilities=set(),
+
+                        # Groq documents tool use for all its
+                        # hosted models.
+                        capabilities={
+                            "tool_calling",
+                        },
+
                         context_window=getattr(
                             model,
                             "context_window",
                             None,
                         ),
+
                         supports_structured_output=None,
+
+                        capability_status={
+                            "tool_calling": True,
+                        },
+
                         metadata={
                             "provider": "groq",
                             "owned_by": getattr(
@@ -89,6 +102,11 @@ class GroqProvider(BaseProvider):
                                 "object",
                                 None,
                             ),
+                            "capability_sources": {
+                                "tool_calling": (
+                                    "Groq official Tool Use documentation"
+                                ),
+                            },
                         },
                     )
                 )
@@ -97,6 +115,7 @@ class GroqProvider(BaseProvider):
 
         except Exception as exc:
             self._raise_provider_error(exc)
+
 
     async def generate(
         self,
