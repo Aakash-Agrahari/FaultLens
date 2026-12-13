@@ -1,6 +1,6 @@
 from datetime import date, datetime
-from uuid import UUID
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -17,16 +17,15 @@ MAX_LOG_LIMIT = 200
 
 
 def _parse_incident_id(incident_id: str) -> UUID:
-    """Validate and convert an incident ID into a UUID."""
     try:
         return UUID(str(incident_id))
     except (ValueError, TypeError, AttributeError):
-        raise ValueError("Invalid incident ID. A valid UUID is required.")
+        raise ValueError(
+            "Invalid incident ID. A valid UUID is required."
+        )
 
 
 def _to_json(value: Any) -> Any:
-    """Convert service results and SQLAlchemy objects to JSON-safe data."""
-
     if value is None:
         return None
 
@@ -48,8 +47,6 @@ def _to_json(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_to_json(item) for item in value]
 
-    # Handle SQLAlchemy model instances without exposing
-    # internal SQLAlchemy state.
     if hasattr(value, "__table__"):
         return {
             column.name: _to_json(
@@ -59,7 +56,8 @@ def _to_json(value: Any) -> Any:
         }
 
     raise TypeError(
-        f"Unsupported result type: {type(value).__name__}"
+        f"Unsupported value for JSON serialization: "
+        f"{type(value).__name__}"
     )
 
 
@@ -67,14 +65,11 @@ def register_investigation_tools(
     registry: ToolRegistry,
     db: Session,
 ) -> ToolRegistry:
-    """
-    Register read-only tools that provide incident evidence
-    to the FaultLens investigation agent.
-    """
+    """Register read-only incident investigation tools."""
 
-    def get_incident_details(incident_id: str) -> dict:
-        """Retrieve the metadata of an incident."""
-
+    def get_incident_details(
+        incident_id: str,
+    ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
         incident = get_incident_by_id(db, parsed_id)
@@ -84,12 +79,11 @@ def register_investigation_tools(
 
         return _to_json(incident)
 
-    def get_incident_logs(
+    # Different name prevents collision with the imported service.
+    def fetch_incident_logs_tool(
         incident_id: str,
         limit: int = 100,
-    ) -> dict:
-        """Retrieve log entries belonging to an incident."""
-
+    ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
         if isinstance(limit, bool) or not isinstance(limit, int):
@@ -100,6 +94,7 @@ def register_investigation_tools(
                 f"Limit must be between 1 and {MAX_LOG_LIMIT}."
             )
 
+        # Module-level service function; remains monkeypatchable in tests.
         logs = get_incident_logs(db, parsed_id)
 
         selected_logs = logs[:limit]
@@ -114,38 +109,35 @@ def register_investigation_tools(
 
     def get_incident_log_analysis(
         incident_id: str,
-    ) -> dict:
-        """Retrieve deterministic log pattern analysis."""
-
+    ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
-        analysis = get_log_analysis(db, parsed_id)
+        result = get_log_analysis(db, parsed_id)
 
-        return _to_json(analysis)
+        return _to_json(result)
 
     def get_rule_based_investigation(
         incident_id: str,
-    ) -> dict:
-        """Retrieve the complete rule-based investigation report."""
-
+    ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
-        report = investigate_incident(db, parsed_id)
+        result = investigate_incident(db, parsed_id)
 
-        return _to_json(report)
+        return _to_json(result)
 
+    # Tool 1: Incident details
     registry.register(
         name="get_incident_details",
         description=(
-            "Retrieve incident metadata including its title, "
-            "description, severity, status and creation time."
+            "Retrieve incident details, including title, description, "
+            "severity, status, and creation time."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "incident_id": {
                     "type": "string",
-                    "description": "UUID of the incident."
+                    "description": "UUID of the incident.",
                 }
             },
             "required": ["incident_id"],
@@ -154,53 +146,52 @@ def register_investigation_tools(
         function=get_incident_details,
         read_only=True,
         requires_approval=False,
-        timeout_seconds=10,
+        timeout_seconds=10.0,
     )
 
+    # Tool 2: Incident logs
     registry.register(
         name="get_incident_logs",
         description=(
-            "Retrieve log entries for an incident. "
-            "Returns log messages, levels, timestamps, source files "
-            "and line numbers. Maximum 200 entries per call."
+            "Retrieve log entries associated with an incident. "
+            "Returns the total entries, returned entries, and "
+            "whether the results were truncated."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "incident_id": {
                     "type": "string",
-                    "description": "UUID of the incident."
+                    "description": "UUID of the incident.",
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of log entries to return.",
-                    "minimum": 1,
-                    "maximum": MAX_LOG_LIMIT,
+                    "description": "Maximum number of logs (1-200).",
                     "default": 100,
                 },
             },
             "required": ["incident_id"],
             "additionalProperties": False,
         },
-        function=get_incident_logs,
+        function=fetch_incident_logs_tool,
         read_only=True,
         requires_approval=False,
-        timeout_seconds=15,
+        timeout_seconds=15.0,
     )
 
+    # Tool 3: Log analysis
     registry.register(
         name="get_log_analysis",
         description=(
-            "Retrieve deterministic log pattern findings, "
-            "including detected database failures, timeouts, "
-            "memory problems, service outages and authentication failures."
+            "Analyze incident logs using deterministic rules "
+            "and return detected patterns and findings."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "incident_id": {
                     "type": "string",
-                    "description": "UUID of the incident."
+                    "description": "UUID of the incident.",
                 }
             },
             "required": ["incident_id"],
@@ -209,22 +200,22 @@ def register_investigation_tools(
         function=get_incident_log_analysis,
         read_only=True,
         requires_approval=False,
-        timeout_seconds=15,
+        timeout_seconds=15.0,
     )
 
+    # Tool 4: Complete rule-based investigation
     registry.register(
         name="get_rule_based_investigation",
         description=(
-            "Retrieve the complete deterministic investigation report, "
-            "including log summary, pattern analysis, correlations "
-            "and anomalies."
+            "Run the existing deterministic investigation "
+            "and retrieve its report for an incident."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "incident_id": {
                     "type": "string",
-                    "description": "UUID of the incident."
+                    "description": "UUID of the incident.",
                 }
             },
             "required": ["incident_id"],
@@ -233,7 +224,7 @@ def register_investigation_tools(
         function=get_rule_based_investigation,
         read_only=True,
         requires_approval=False,
-        timeout_seconds=20,
+        timeout_seconds=20.0,
     )
 
     return registry
