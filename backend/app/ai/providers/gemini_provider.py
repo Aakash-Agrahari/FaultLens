@@ -289,56 +289,51 @@ class GeminiProvider(BaseProvider):
 
             return history
 
-    @staticmethod
-    def _append_new_tool_results(
-        history: list[dict[str, Any]],
-        messages: list[dict[str, Any]],
-        processed_message_count: int,
-        tool_names_by_id: dict[str, str],
-    ) -> None:
-        """
-        Append only tool results created after the previous Gemini turn.
+        @staticmethod
+        def _append_new_tool_results(
+            history: list[dict[str, Any]],
+            messages: list[dict[str, Any]],
+            processed_message_count: int,
+            tool_names_by_id: dict[str, str],
+        ) -> None:
+            """Append only tool results created after the previous Gemini turn."""
 
-        The original Gemini function_call steps are already in history.
-        We must not reconstruct or append them a second time.
-        """
+            new_messages = messages[processed_message_count:]
 
-        new_messages = messages[processed_message_count:]
+            for message in new_messages:
+                if message.get("role") != "tool":
+                    continue
 
-        for message in new_messages:
-            if message.get("role") != "tool":
-                continue
+                call_id = message.get("tool_call_id")
 
-            call_id = message.get("tool_call_id")
+                if not call_id:
+                    raise ProviderError(
+                        "A tool result is missing its tool_call_id."
+                    )
 
-            if not call_id:
-                raise ProviderError(
-                    "A tool result is missing its tool_call_id."
+                tool_name = tool_names_by_id.get(call_id)
+
+                if not tool_name:
+                    raise ProviderError(
+                        f"Could not match tool result '{call_id}' "
+                        "to its original Gemini function call."
+                    )
+
+                raw_result = message.get("content", "")
+
+                history.append(
+                    {
+                        "type": "function_result",
+                        "name": tool_name,
+                        "call_id": call_id,
+                        "result": [
+                            {
+                                "type": "text",
+                                "text": str(raw_result),
+                            }
+                        ],
+                    }
                 )
-
-            tool_name = tool_names_by_id.get(call_id)
-
-            if not tool_name:
-                raise ProviderError(
-                    f"Could not match tool result '{call_id}' "
-                    "to its original Gemini function call."
-                )
-
-            raw_result = message.get("content", "")
-
-            try:
-                result = json.loads(raw_result)
-            except (json.JSONDecodeError, TypeError):
-                result = str(raw_result)
-
-            history.append(
-                {
-                    "type": "function_result",
-                    "name": tool_name,
-                    "call_id": call_id,
-                    "result": result,
-                }
-            )
 
     @staticmethod
     def _get_tool_names_by_id(
