@@ -205,77 +205,89 @@ class GeminiProvider(BaseProvider):
 
         return tool_calls
 
-    @staticmethod
-    def _build_portable_history(
-        messages: list[dict[str, Any]] | None,
-    ) -> list[dict[str, Any]]:
-        """
-        Reconstruct a portable history when no native Gemini context
-        is available, for example after switching providers.
-        """
+        @staticmethod
+        def _build_portable_history(
+            messages: list[dict[str, Any]] | None,
+        ) -> list[dict[str, Any]]:
+            """Build valid Gemini input steps from portable messages."""
 
-        history = []
+            history = []
 
-        for message in messages or []:
-            role = message.get("role")
+            for message in messages or []:
+                role = message.get("role")
 
-            if role == "user":
-                history.append(
-                    {
-                        "type": "text",
-                        "text": str(message.get("content") or ""),
-                    }
-                )
-
-            elif role == "assistant":
-                for call in message.get("tool_calls", []):
-                    function = call.get("function", {})
-                    arguments = function.get("arguments", {})
-
-                    if isinstance(arguments, str):
-                        try:
-                            arguments = json.loads(arguments)
-                        except json.JSONDecodeError as exc:
-                            raise ProviderError(
-                                "Conversation history contains invalid "
-                                "tool-call arguments."
-                            ) from exc
-
+                if role == "user":
                     history.append(
                         {
-                            "type": "function_call",
-                            "id": call.get("id"),
-                            "name": function.get("name"),
-                            "arguments": arguments,
+                            "type": "user_input",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": str(message.get("content") or ""),
+                                }
+                            ],
                         }
                     )
 
-                content = message.get("content")
-                if content:
+                elif role == "assistant":
+                    for call in message.get("tool_calls", []):
+                        function = call.get("function", {})
+                        arguments = function.get("arguments", {})
+
+                        if isinstance(arguments, str):
+                            try:
+                                arguments = json.loads(arguments)
+                            except json.JSONDecodeError as exc:
+                                raise ProviderError(
+                                    "Conversation history contains invalid "
+                                    "tool-call arguments."
+                                ) from exc
+
+                        history.append(
+                            {
+                                "type": "function_call",
+                                "id": call.get("id"),
+                                "name": function.get("name"),
+                                "arguments": arguments,
+                            }
+                        )
+
+                    content = message.get("content")
+                    if content:
+                        history.append(
+                            {
+                                "type": "model_output",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": str(content),
+                                    }
+                                ],
+                            }
+                        )
+
+                elif role == "tool":
+                    tool_call_id = message.get("tool_call_id")
+
+                    if not tool_call_id:
+                        raise ProviderError(
+                            "A tool result is missing its tool_call_id."
+                        )
+
                     history.append(
                         {
-                            "type": "text",
-                            "text": str(content),
+                            "type": "function_result",
+                            "call_id": tool_call_id,
+                            "result": [
+                                {
+                                    "type": "text",
+                                    "text": str(message.get("content", "")),
+                                }
+                            ],
                         }
                     )
 
-            elif role == "tool":
-                tool_call_id = message.get("tool_call_id")
-
-                if not tool_call_id:
-                    raise ProviderError(
-                        "A tool result is missing its tool_call_id."
-                    )
-
-                history.append(
-                    {
-                        "type": "function_result",
-                        "call_id": tool_call_id,
-                        "result": message.get("content", ""),
-                    }
-                )
-
-        return history
+            return history
 
     @staticmethod
     def _append_new_tool_results(
