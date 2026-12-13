@@ -40,6 +40,10 @@ class ToolCallingLoop:
     max_iterations limits the number of tool-execution
     rounds. A final generation call is allowed after
     those rounds so the model can interpret the results.
+
+    Provider-specific context is carried between consecutive
+    generations. Providers that do not return context leave
+    it unset, so stale context is not passed to another provider.
     """
 
     def __init__(
@@ -173,6 +177,10 @@ class ToolCallingLoop:
         tool_results: list[ToolExecutionResult] = []
         iterations = 0
 
+        # This is opaque provider-specific state.
+        # The tool loop does not interpret its contents.
+        provider_context: dict[str, Any] | None = None
+
         while True:
             request = GenerationRequest(
                 system_prompt=system_prompt,
@@ -181,9 +189,15 @@ class ToolCallingLoop:
                 messages=messages,
                 tools=self.registry.get_tool_definitions(),
                 tool_choice="auto",
+                provider_context=provider_context,
             )
 
             response = await self.generate(request)
+
+            # Carry context forward only when the provider
+            # explicitly returns it. This prevents stale
+            # context from being reused after provider fallback.
+            provider_context = response.provider_context
 
             # No tool calls means the model has finished.
             if not response.tool_calls:
