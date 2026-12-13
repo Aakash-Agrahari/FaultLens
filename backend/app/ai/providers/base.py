@@ -1,4 +1,3 @@
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,14 +9,9 @@ class ModelInfo:
 
     id: str
     display_name: str
-
-    # Capabilities that have been confirmed as supported.
     capabilities: set[str] = field(default_factory=set)
-
     context_window: int | None = None
-
     supports_structured_output: bool | None = None
-
     metadata: dict[str, Any] = field(default_factory=dict)
 
     # True = verified supported
@@ -56,6 +50,10 @@ class GenerationRequest:
     # Optional tool-selection setting.
     tool_choice: str | dict[str, Any] | None = None
 
+    # Provider-specific state for multi-turn conversations.
+    # Providers that do not need it can ignore this field.
+    provider_context: dict[str, Any] | None = None
+
 
 @dataclass
 class GenerationResult:
@@ -70,6 +68,9 @@ class GenerationResult:
 
     # Tool calls requested by the model.
     tool_calls: list[ToolCall] = field(default_factory=list)
+
+    # Provider-specific state to continue a conversation.
+    provider_context: dict[str, Any] | None = None
 
 
 class ProviderError(Exception):
