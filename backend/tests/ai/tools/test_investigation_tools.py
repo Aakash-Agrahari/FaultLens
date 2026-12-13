@@ -1,0 +1,241 @@
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import pytest
+from unittest.mock import MagicMock
+
+from app.ai.tools.tool_registry import ToolRegistry
+from app.ai.tools import investigation_tools
+
+
+@pytest.fixture
+def db():
+    return MagicMock()
+
+
+@pytest.fixture
+def registry(db):
+    tool_registry = ToolRegistry()
+    investigation_tools.register_investigation_tools(
+        tool_registry,
+        db,
+    )
+    return tool_registry
+
+
+def get_function(registry, name):
+    return registry.get_tool(name).function
+
+
+def test_registers_all_investigation_tools(registry):
+    expected_tools = {
+        "get_incident_details",
+        "get_incident_logs",
+        "get_log_analysis",
+        "get_rule_based_investigation",
+    }
+
+    assert set(registry.get_tool_names()) == expected_tools
+    assert registry.count() == 4
+
+
+def test_all_investigation_tools_are_read_only(registry):
+    for name in registry.get_tool_names():
+        tool = registry.get_tool(name)
+
+        assert tool.read_only is True
+        assert tool.requires_approval is False
+
+
+def test_incident_details_returns_serializable_data(
+    registry,
+    monkeypatch,
+):
+    incident_id = uuid4()
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_by_id",
+        lambda db, parsed_id: {
+            "id": parsed_id,
+            "title": "Database failure",
+            "created_at": datetime(
+                2026, 12, 13, tzinfo=timezone.utc
+            ),
+        },
+    )
+
+    function = get_function(registry, "get_incident_details")
+
+    result = function(str(incident_id))
+
+    assert result["id"] == str(incident_id)
+    assert result["title"] == "Database failure"
+    assert result["created_at"] == "2026-12-13T00:00:00+00:00"
+
+
+def test_incident_details_rejects_invalid_uuid(registry):
+    function = get_function(registry, "get_incident_details")
+
+    with pytest.raises(ValueError, match="Invalid incident ID"):
+        function("invalid-uuid")
+
+
+def test_incident_details_rejects_missing_incident(
+    registry,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_by_id",
+        lambda db, incident_id: None,
+    )
+
+    function = get_function(registry, "get_incident_details")
+
+    with pytest.raises(ValueError, match="Incident not found"):
+        function(str(uuid4()))
+
+
+def test_incident_logs_returns_limited_entries(
+    registry,
+    monkeypatch,
+):
+    incident_id = uuid4()
+
+    logs = [
+        {"line_number": 1, "message": "Application started"},
+        {"line_number": 2, "message": "Connection timeout"},
+        {"line_number": 3, "message": "Database unavailable"},
+    ]
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_logs",
+        lambda db, parsed_id: logs,
+    )
+
+    function = get_function(registry, "get_incident_logs")
+
+    result = function(str(incident_id), limit=2)
+
+    assert result["incident_id"] == str(incident_id)
+    assert result["total_entries"] == 3
+    assert result["returned_entries"] == 2
+    assert result["truncated"] is True
+    assert len(result["logs"]) == 2
+
+
+def test_incident_logs_returns_all_entries_when_within_limit(
+    registry,
+    monkeypatch,
+):
+    logs = [
+        {"line_number": 1, "message": "Application started"},
+        {"line_number": 2, "message": "Request completed"},
+    ]
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_logs",
+        lambda db, parsed_id: logs,
+    )
+
+    function = get_function(registry, "get_incident_logs")
+
+    result = function(str(uuid4()), limit=10)
+
+    assert result["returned_entries"] == 2
+    assert result["truncated"] is False
+
+
+@pytest.mark.parametrize("limit", [0, 201, -1, True, 1.5])
+def test_incident_logs_rejects_invalid_limit(registry, limit):
+    function = get_function(registry, "get_incident_logs")
+
+    with pytest.raises(ValueError):
+        function(str(uuid4()), limit=limit)
+
+
+def test_log_analysis_returns_serializable_result(
+    registry,
+    monkeypatch,
+):
+    expected = {
+        "total_entries": 10,
+        "analyzed_entries": 5,
+        "findings": [
+            {
+                "rule_id": "TIMEOUT_DETECTED",
+                "occurrences": 2,
+            }
+        ],
+    }
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_log_analysis",
+        lambda db, incident_id: expected,
+    )
+
+    function = get_function(registry, "get_log_analysis")
+
+    result = function(str(uuid4()))
+
+    assert result == expected
+
+
+def test_rule_based_investigation_returns_report(
+    registry,
+    monkeypatch,
+):
+    expected = {
+        "summary": {"total_entries": 10},
+        "pattern_analysis": {"findings": []},
+        "correlations": {"groups": []},
+        "anomalies": {"anomalies": []},
+    }
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "investigate_incident",
+        lambda db, incident_id: expected,
+    )
+
+    function = get_function(
+        registry,
+        "get_rule_based_investigation",
+    )
+
+    result = function(str(uuid4()))
+
+    assert result == expected
+
+
+def test_rule_based_investigation_converts_datetime_and_uuid(
+    registry,
+    monkeypatch,
+):
+    incident_id = uuid4()
+    generated_at = datetime(
+        2026, 12, 13, tzinfo=timezone.utc
+    )
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "investigate_incident",
+        lambda db, parsed_id: {
+            "incident_id": parsed_id,
+            "generated_at": generated_at,
+        },
+    )
+
+    function = get_function(
+        registry,
+        "get_rule_based_investigation",
+    )
+
+    result = function(str(incident_id))
+
+    assert result["incident_id"] == str(incident_id)
+    assert result["generated_at"] == generated_at.isoformat()
