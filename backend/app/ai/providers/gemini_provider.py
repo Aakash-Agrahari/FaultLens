@@ -418,8 +418,13 @@ class GeminiProvider(BaseProvider):
         if not history:
             history = [
                 {
-                    "type": "text",
-                    "text": request.user_prompt,
+                    "type": "user_input",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": request.user_prompt,
+                        }
+                    ],
                 }
             ]
 
