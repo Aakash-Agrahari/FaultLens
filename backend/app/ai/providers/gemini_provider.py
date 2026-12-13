@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from typing import Any
 
 from google import genai
@@ -8,9 +9,9 @@ from app.core.config import settings
 from app.ai.providers.base import (
     BaseProvider,
     ModelInfo,
+    ToolCall,
     GenerationRequest,
     GenerationResult,
-    ToolCall,
     ProviderError,
     RateLimitError,
     AuthenticationError,
@@ -20,6 +21,7 @@ from app.ai.providers.base import (
 
 
 class GeminiProvider(BaseProvider):
+    """Gemini provider using the Interactions API."""
 
     def __init__(self):
         self._api_key = settings.GEMINI_API_KEY
@@ -39,7 +41,6 @@ class GeminiProvider(BaseProvider):
         return bool(self._api_key)
 
     async def list_models(self) -> list[ModelInfo]:
-
         if not self._client:
             raise AuthenticationError(
                 "Gemini API key is not configured."
@@ -47,10 +48,15 @@ class GeminiProvider(BaseProvider):
 
         try:
             models = []
-
             pager = await self._client.aio.models.list()
 
             async for model in pager:
+                supported_actions = (
+                    getattr(model, "supported_actions", None) or []
+                )
+
+                if "generateContent" not in supported_actions:
+                    continue
 
                 model_id = getattr(model, "name", "")
 
@@ -59,46 +65,10 @@ class GeminiProvider(BaseProvider):
 
                 model_id = model_id.split("/", 1)[-1]
 
-                supported_actions_raw = getattr(
-                    model,
-                    "supported_actions",
-                    None,
-                )
+                capabilities = {"content_generation"}
 
-                metadata_available = (
-                    supported_actions_raw is not None
-                )
-
-                supported_actions = list(
-                    supported_actions_raw or []
-                )
-
-                capabilities = set()
-                capability_status = {}
-
-                if metadata_available:
-
-                    supports_generation = (
-                        "generateContent" in supported_actions
-                    )
-
-                    supports_embeddings = (
-                        "embedContent" in supported_actions
-                    )
-
-                    capability_status[
-                        "content_generation"
-                    ] = supports_generation
-
-                    capability_status["embeddings"] = (
-                        supports_embeddings
-                    )
-
-                    if supports_generation:
-                        capabilities.add("content_generation")
-
-                    if supports_embeddings:
-                        capabilities.add("embeddings")
+                if "embedContent" in supported_actions:
+                    capabilities.add("embeddings")
 
                 models.append(
                     ModelInfo(
@@ -114,17 +84,15 @@ class GeminiProvider(BaseProvider):
                             None,
                         ),
                         supports_structured_output=None,
-                        capability_status=capability_status,
                         metadata={
                             "provider": "gemini",
-                            "supported_actions": supported_actions,
+                            "supported_actions": list(
+                                supported_actions
+                            ),
                             "output_token_limit": getattr(
                                 model,
                                 "output_token_limit",
                                 None,
-                            ),
-                            "capability_metadata_available": (
-                                metadata_available
                             ),
                         },
                     )
@@ -134,6 +102,326 @@ class GeminiProvider(BaseProvider):
 
         except Exception as exc:
             self._raise_provider_error(exc)
+
+    @staticmethod
+    def _serialize_step(step: Any) -> dict[str, Any]:
+        """
+        Serialize a Gemini response step without rebuilding it.
+
+        Keeping the original step data is important because Gemini
+        may include metadata required for subsequent tool turns.
+        """
+
+        if isinstance(step, dict):
+            return deepcopy(step)
+
+        if hasattr(step, "model_dump"):
+            return step.model_dump(
+                mode="json",
+                exclude_none=True,
+                by_alias=True,
+            )
+
+        raise ProviderError(
+            "Gemini returned a response step that could not be serialized."
+        )
+
+    @staticmethod
+    def _convert_tools(
+        tools: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]] | None:
+        """Convert provider-neutral tools to Gemini function tools."""
+
+        if not tools:
+            return None
+
+        converted = []
+
+        for tool in tools:
+            function = tool.get("function", tool)
+
+            name = function.get("name")
+            if not name:
+                raise ProviderError(
+                    "A Gemini tool definition is missing its name."
+                )
+
+            converted.append(
+                {
+                    "type": "function",
+                    "name": name,
+                    "description": function.get("description", ""),
+                    "parameters": function.get(
+                        "parameters",
+                        {"type": "object", "properties": {}},
+                    ),
+                }
+            )
+
+        return converted
+
+    @staticmethod
+    def _extract_tool_calls(
+        steps: list[dict[str, Any]],
+    ) -> list[ToolCall]:
+        """Extract function calls from native Gemini response steps."""
+
+        tool_calls = []
+
+        for step in steps:
+            if step.get("type") != "function_call":
+                continue
+
+            call_id = step.get("id") or step.get("call_id")
+            name = step.get("name")
+            arguments = step.get("arguments", {})
+
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError as exc:
+                    raise ProviderError(
+                        f"Gemini returned invalid JSON arguments "
+                        f"for tool '{name}'."
+                    ) from exc
+
+            if not isinstance(arguments, dict):
+                raise ProviderError(
+                    f"Gemini returned invalid arguments for tool '{name}'."
+                )
+
+            if not call_id or not name:
+                raise ProviderError(
+                    "Gemini returned a function call without an ID or name."
+                )
+
+            tool_calls.append(
+                ToolCall(
+                    id=str(call_id),
+                    name=name,
+                    arguments=arguments,
+                )
+            )
+
+        return tool_calls
+
+    @staticmethod
+    def _build_portable_history(
+        messages: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]]:
+        """
+        Reconstruct a portable history when no native Gemini context
+        is available, for example after switching providers.
+        """
+
+        history = []
+
+        for message in messages or []:
+            role = message.get("role")
+
+            if role == "user":
+                history.append(
+                    {
+                        "type": "text",
+                        "text": str(message.get("content") or ""),
+                    }
+                )
+
+            elif role == "assistant":
+                for call in message.get("tool_calls", []):
+                    function = call.get("function", {})
+                    arguments = function.get("arguments", {})
+
+                    if isinstance(arguments, str):
+                        try:
+                            arguments = json.loads(arguments)
+                        except json.JSONDecodeError as exc:
+                            raise ProviderError(
+                                "Conversation history contains invalid "
+                                "tool-call arguments."
+                            ) from exc
+
+                    history.append(
+                        {
+                            "type": "function_call",
+                            "id": call.get("id"),
+                            "name": function.get("name"),
+                            "arguments": arguments,
+                        }
+                    )
+
+                content = message.get("content")
+                if content:
+                    history.append(
+                        {
+                            "type": "text",
+                            "text": str(content),
+                        }
+                    )
+
+            elif role == "tool":
+                tool_call_id = message.get("tool_call_id")
+
+                if not tool_call_id:
+                    raise ProviderError(
+                        "A tool result is missing its tool_call_id."
+                    )
+
+                history.append(
+                    {
+                        "type": "function_result",
+                        "call_id": tool_call_id,
+                        "result": message.get("content", ""),
+                    }
+                )
+
+        return history
+
+    @staticmethod
+    def _append_new_tool_results(
+        history: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        processed_message_count: int,
+        tool_names_by_id: dict[str, str],
+    ) -> None:
+        """
+        Append only tool results created after the previous Gemini turn.
+
+        The original Gemini function_call steps are already in history.
+        We must not reconstruct or append them a second time.
+        """
+
+        new_messages = messages[processed_message_count:]
+
+        for message in new_messages:
+            if message.get("role") != "tool":
+                continue
+
+            call_id = message.get("tool_call_id")
+
+            if not call_id:
+                raise ProviderError(
+                    "A tool result is missing its tool_call_id."
+                )
+
+            tool_name = tool_names_by_id.get(call_id)
+
+            if not tool_name:
+                raise ProviderError(
+                    f"Could not match tool result '{call_id}' "
+                    "to its original Gemini function call."
+                )
+
+            raw_result = message.get("content", "")
+
+            try:
+                result = json.loads(raw_result)
+            except (json.JSONDecodeError, TypeError):
+                result = str(raw_result)
+
+            history.append(
+                {
+                    "type": "function_result",
+                    "name": tool_name,
+                    "call_id": call_id,
+                    "result": result,
+                }
+            )
+
+    @staticmethod
+    def _get_tool_names_by_id(
+        steps: list[dict[str, Any]],
+    ) -> dict[str, str]:
+        """Collect Gemini function-call IDs and their tool names."""
+
+        names = {}
+
+        for step in steps:
+            if step.get("type") != "function_call":
+                continue
+
+            call_id = step.get("id") or step.get("call_id")
+            name = step.get("name")
+
+            if call_id and name:
+                names[str(call_id)] = name
+
+        return names
+
+    def _prepare_input(
+        self,
+        request: GenerationRequest,
+    ) -> tuple[
+        str | list[dict[str, Any]],
+        dict[str, Any],
+    ]:
+        """
+        Prepare Gemini's stateless input and provider context.
+
+        When continuing a Gemini conversation, preserve the original
+        response steps and append only the new function results.
+        """
+
+        messages = request.messages or []
+        context = request.provider_context or {}
+
+        if context.get("provider") == self.name:
+            history = deepcopy(context.get("history", []))
+            processed_count = context.get(
+                "processed_message_count",
+                0,
+            )
+            tool_names_by_id = dict(
+                context.get("tool_names_by_id", {})
+            )
+
+            if not isinstance(history, list):
+                raise ProviderError(
+                    "Gemini provider context contains invalid history."
+                )
+
+            if (
+                not isinstance(processed_count, int)
+                or processed_count < 0
+                or processed_count > len(messages)
+            ):
+                raise ProviderError(
+                    "Gemini provider context contains an invalid "
+                    "processed-message count."
+                )
+
+            self._append_new_tool_results(
+                history=history,
+                messages=messages,
+                processed_message_count=processed_count,
+                tool_names_by_id=tool_names_by_id,
+            )
+
+            return history, {
+                "provider": self.name,
+                "history": history,
+                "processed_message_count": len(messages),
+                "tool_names_by_id": tool_names_by_id,
+            }
+
+        # No native Gemini context: this may be the first turn
+        # or a conversation transferred from another provider.
+        history = self._build_portable_history(messages)
+
+        if not history:
+            history = [
+                {
+                    "type": "text",
+                    "text": request.user_prompt,
+                }
+            ]
+
+        return history, {
+            "provider": self.name,
+            "history": history,
+            "processed_message_count": len(messages),
+            "tool_names_by_id": {},
+        }
 
     async def generate(
         self,
@@ -147,7 +435,6 @@ class GeminiProvider(BaseProvider):
             )
 
         try:
-
             generation_config = {
                 "temperature": request.temperature,
             }
@@ -157,15 +444,23 @@ class GeminiProvider(BaseProvider):
                     request.max_output_tokens
                 )
 
+            gemini_input, provider_context = self._prepare_input(
+                request
+            )
+
             interaction_args = {
                 "model": model_id,
                 "system_instruction": request.system_prompt,
-                "input": self._build_input(request),
+                "input": gemini_input,
                 "generation_config": generation_config,
                 "store": False,
             }
 
-            # Structured JSON output.
+            gemini_tools = self._convert_tools(request.tools)
+
+            if gemini_tools:
+                interaction_args["tools"] = gemini_tools
+
             if request.response_schema:
                 interaction_args["response_format"] = {
                     "type": "text",
@@ -173,68 +468,55 @@ class GeminiProvider(BaseProvider):
                     "schema": request.response_schema,
                 }
 
-            # Convert FaultLens tool definitions to Gemini format.
-            gemini_tools = self._convert_tools(request.tools)
-
-            if gemini_tools:
-                interaction_args["tools"] = gemini_tools
-
-            # Tool selection belongs to generation_config.
-            if request.tool_choice is not None:
-                generation_config["tool_choice"] = (
-                    self._convert_tool_choice(
-                        request.tool_choice
-                    )
-                )
-
-            response = await (
-                self._client.aio.interactions.create(
-                    **interaction_args
-                )
+            response = await self._client.aio.interactions.create(
+                **interaction_args
             )
+
+            raw_steps = getattr(response, "steps", None) or []
+
+            response_steps = [
+                self._serialize_step(step)
+                for step in raw_steps
+            ]
 
             content = getattr(response, "output_text", None) or ""
 
-            # Extract function calls from Gemini interaction steps.
-            tool_calls = self._extract_tool_calls(response)
+            tool_calls = self._extract_tool_calls(response_steps)
 
             if not content and not tool_calls:
                 raise ProviderError(
-                    "Gemini returned an empty response."
+                    "Gemini returned neither text nor tool calls."
                 )
 
-            # Extract token usage.
-            usage = {}
+            # Preserve the original Gemini steps exactly as serialized.
+            provider_context["history"].extend(response_steps)
 
-            interaction_usage = getattr(
-                response,
-                "usage",
-                None,
+            # Remember IDs so corresponding tool results can be
+            # appended correctly in the next stateless request.
+            provider_context["tool_names_by_id"].update(
+                self._get_tool_names_by_id(response_steps)
             )
+
+            usage = {}
+            interaction_usage = getattr(response, "usage", None)
 
             if interaction_usage:
                 usage = {
-                    "prompt_tokens": (
-                        getattr(
-                            interaction_usage,
-                            "total_input_tokens",
-                            0,
-                        ) or 0
-                    ),
-                    "completion_tokens": (
-                        getattr(
-                            interaction_usage,
-                            "total_output_tokens",
-                            0,
-                        ) or 0
-                    ),
-                    "total_tokens": (
-                        getattr(
-                            interaction_usage,
-                            "total_tokens",
-                            0,
-                        ) or 0
-                    ),
+                    "prompt_tokens": getattr(
+                        interaction_usage,
+                        "total_input_tokens",
+                        0,
+                    ) or 0,
+                    "completion_tokens": getattr(
+                        interaction_usage,
+                        "total_output_tokens",
+                        0,
+                    ) or 0,
+                    "total_tokens": getattr(
+                        interaction_usage,
+                        "total_tokens",
+                        0,
+                    ) or 0,
                 }
 
             return GenerationResult(
@@ -242,12 +524,9 @@ class GeminiProvider(BaseProvider):
                 provider=self.name,
                 model=model_id,
                 usage=usage,
-                finish_reason=getattr(
-                    response,
-                    "status",
-                    None,
-                ),
+                finish_reason=None,
                 tool_calls=tool_calls,
+                provider_context=provider_context,
             )
 
         except ProviderError:
@@ -257,237 +536,11 @@ class GeminiProvider(BaseProvider):
             self._raise_provider_error(exc)
 
     @staticmethod
-    def _build_input(request: GenerationRequest):
-        """
-        Convert FaultLens conversation history into
-        Gemini Interactions API input steps.
-
-        Stateless mode is used so each request carries
-        its own conversation history.
-        """
-
-        if request.messages is None:
-            return request.user_prompt
-
-        input_steps = []
-        tool_names_by_id = {}
-
-        for message in request.messages:
-
-            role = message.get("role")
-            content = message.get("content")
-
-            if role == "user":
-
-                input_steps.append({
-                    "type": "user_input",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": str(content or ""),
-                        }
-                    ],
-                })
-
-            elif role == "assistant":
-
-                raw_tool_calls = message.get("tool_calls", [])
-
-                if raw_tool_calls:
-
-                    for raw_call in raw_tool_calls:
-
-                        function = raw_call.get("function", {})
-                        tool_id = raw_call.get("id", "")
-                        tool_name = function.get("name", "")
-
-                        raw_arguments = function.get(
-                            "arguments",
-                            {},
-                        )
-
-                        if isinstance(raw_arguments, str):
-                            try:
-                                arguments = json.loads(
-                                    raw_arguments
-                                )
-                            except json.JSONDecodeError as exc:
-                                raise ProviderError(
-                                    "Invalid JSON in assistant "
-                                    "tool-call arguments."
-                                ) from exc
-                        else:
-                            arguments = raw_arguments
-
-                        if not isinstance(arguments, dict):
-                            raise ProviderError(
-                                "Tool-call arguments must be "
-                                "a JSON object."
-                            )
-
-                        if not tool_id or not tool_name:
-                            raise ProviderError(
-                                "Assistant tool call is missing "
-                                "its ID or function name."
-                            )
-
-                        tool_names_by_id[tool_id] = tool_name
-
-                        input_steps.append({
-                            "type": "function_call",
-                            "id": tool_id,
-                            "name": tool_name,
-                            "arguments": arguments,
-                        })
-
-                elif content:
-                    input_steps.append({
-                        "type": "model_output",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": str(content),
-                            }
-                        ],
-                    })
-
-            elif role == "tool":
-
-                tool_call_id = message.get("tool_call_id")
-                tool_name = tool_names_by_id.get(tool_call_id)
-
-                if not tool_call_id or not tool_name:
-                    raise ProviderError(
-                        "Tool result does not match a previous "
-                        "assistant tool call."
-                    )
-
-                input_steps.append({
-                    "type": "function_result",
-                    "name": tool_name,
-                    "call_id": tool_call_id,
-                    "result": [
-                        {
-                            "type": "text",
-                            "text": str(content or ""),
-                        }
-                    ],
-                })
-
-        return input_steps
-
-    @staticmethod
-    def _convert_tools(
-        tools: list[dict[str, Any]] | None,
-    ) -> list[dict[str, Any]] | None:
-        """Convert FaultLens tool definitions to Gemini format."""
-
-        if not tools:
-            return None
-
-        converted = []
-
-        for tool in tools:
-
-            converted.append({
-                "type": "function",
-                "name": tool["name"],
-                "description": tool.get("description", ""),
-                "parameters": tool.get(
-                    "parameters",
-                    {
-                        "type": "object",
-                        "properties": {},
-                    },
-                ),
-            })
-
-        return converted
-
-    @staticmethod
-    def _convert_tool_choice(tool_choice):
-        """
-        Convert common provider-neutral tool-choice values
-        into Gemini Interactions API values.
-        """
-
-        if isinstance(tool_choice, dict):
-            return tool_choice
-
-        mapping = {
-            "auto": "auto",
-            "none": "none",
-            "required": "any",
-            "any": "any",
-        }
-
-        return mapping.get(tool_choice, tool_choice)
-
-    @staticmethod
-    def _extract_tool_calls(response) -> list[ToolCall]:
-        """Extract Gemini function_call steps."""
-
-        tool_calls = []
-
-        for step in getattr(response, "steps", []) or []:
-
-            if getattr(step, "type", None) != "function_call":
-                continue
-
-            raw_arguments = getattr(
-                step,
-                "arguments",
-                {},
-            )
-
-            if isinstance(raw_arguments, str):
-                try:
-                    arguments = json.loads(raw_arguments)
-                except json.JSONDecodeError as exc:
-                    raise ProviderError(
-                        "Gemini returned invalid JSON "
-                        "for function-call arguments."
-                    ) from exc
-            else:
-                arguments = raw_arguments
-
-            if not isinstance(arguments, dict):
-                raise ProviderError(
-                    "Gemini function-call arguments "
-                    "must be a JSON object."
-                )
-
-            tool_id = getattr(step, "id", None)
-            tool_name = getattr(step, "name", None)
-
-            if not tool_id or not tool_name:
-                raise ProviderError(
-                    "Gemini returned a function call "
-                    "without an ID or function name."
-                )
-
-            tool_calls.append(
-                ToolCall(
-                    id=tool_id,
-                    name=tool_name,
-                    arguments=arguments,
-                )
-            )
-
-        return tool_calls
-
-    @staticmethod
     def _raise_provider_error(exc):
-
         status_code = (
             getattr(exc, "status_code", None)
             or getattr(exc, "code", None)
         )
-
-        try:
-            status_code = int(status_code)
-        except (TypeError, ValueError):
-            status_code = None
 
         if status_code == 429:
             raise RateLimitError(str(exc)) from exc
