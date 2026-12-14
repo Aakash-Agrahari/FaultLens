@@ -9,7 +9,6 @@ from app.ai.graph.nodes import (
     create_tool_calling_node,
     finalize_investigation,
 )
-
 from app.services.investigation_service import investigate_incident
 from app.services.ai_investigation_service import run_ai_investigation
 
@@ -67,20 +66,39 @@ async def run_investigation(
     db: Session,
     incident_id,
     tool_loop=None,
+    tool_system_prompt: str | None = None,
+    tool_user_prompt: str | None = None,
 ):
-    """Run the complete incident investigation graph."""
-
     graph = build_investigation_graph(
         db=db,
         tool_loop=tool_loop,
     )
 
-    return await graph.ainvoke({
+    initial_state = {
         "incident_id": incident_id,
-    })
+    }
+
+    if tool_loop is not None:
+        if not isinstance(tool_system_prompt, str) or not tool_system_prompt.strip():
+            raise ValueError(
+                "tool_system_prompt is required when tool_loop is provided"
+            )
+
+        if not isinstance(tool_user_prompt, str) or not tool_user_prompt.strip():
+            raise ValueError(
+                "tool_user_prompt is required when tool_loop is provided"
+            )
+
+        initial_state.update({
+            "tool_system_prompt": tool_system_prompt,
+            "tool_user_prompt": tool_user_prompt,
+        })
+
+    return await graph.ainvoke(initial_state)
 
 
 async def run_rule_based_investigation(db: Session, incident_id):
-    """Backward-compatible wrapper for the previous function name."""
-
-    return await run_investigation(db, incident_id)
+    return await run_investigation(
+        db=db,
+        incident_id=incident_id,
+    )
