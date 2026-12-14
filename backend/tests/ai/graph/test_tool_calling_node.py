@@ -1,11 +1,11 @@
-from types import SimpleNamespace
+import pytest
 from unittest.mock import AsyncMock
 from uuid import uuid4
-
-import pytest
-
+from types import SimpleNamespace
 from app.ai.graph.nodes import create_tool_calling_node
 from app.ai.tools.tool_calling_loop import ToolCallingResult
+from app.ai.tools.tool_executor import ToolExecutionResult
+from app.ai.providers.base import GenerationResult
 
 
 @pytest.fixture
@@ -15,34 +15,36 @@ def anyio_backend():
 
 @pytest.mark.anyio
 async def test_tool_calling_node_runs_successfully():
-    tool_loop = SimpleNamespace(
-        run=AsyncMock(
-            return_value=ToolCallingResult(
-                response=SimpleNamespace(
-                    content="Database connection timeout detected.",
-                    provider="mock",
-                    model="mock-model",
-                    usage={"input_tokens": 10, "output_tokens": 20},
-                    finish_reason="stop",
-                    tool_calls=[],
-                    provider_context=None,
-                ),
-                iterations=1,
-                tool_results=[
-                    SimpleNamespace(
-                        tool_call_id="call-1",
-                        tool_name="get_incident_logs",
-                        success=True,
-                        result={"total_entries": 5},
-                        error=None,
-                        approval_required=False,
-                    )
-                ],
-                messages=[
-                    {"role": "user", "content": "Investigate incident"}
-                ],
-                stop_reason="completed",
-            )
+    tool_loop = type("MockToolLoop", (), {})()
+
+    tool_loop.run = AsyncMock(
+        return_value=ToolCallingResult(
+            response=GenerationResult(
+                content="Database connection timeout detected.",
+                provider="mock",
+                model="mock-model",
+                usage={
+                    "input_tokens": 10,
+                    "output_tokens": 20,
+                },
+                finish_reason="stop",
+            ),
+            iterations=1,
+            tool_results=[
+                ToolExecutionResult(
+                    tool_call_id="call-1",
+                    tool_name="get_incident_logs",
+                    success=True,
+                    result={"total_entries": 5},
+                )
+            ],
+            messages=[
+                {
+                    "role": "user",
+                    "content": "Investigate incident",
+                }
+            ],
+            stop_reason="completed",
         )
     )
 
