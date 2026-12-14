@@ -3,21 +3,13 @@ from uuid import UUID
 
 
 class InvestigationState(TypedDict, total=False):
-    """
-    State shared between LangGraph investigation nodes.
-
-    All tool-related values stored here should be
-    serializable data rather than Python service objects.
-    """
-
-    # Incident information
     incident_id: UUID
 
-    # Existing investigation results
+    # Investigation results
     investigation_report: dict[str, Any]
     ai_investigation_result: dict[str, Any]
 
-    # Tool-calling input
+    # Tool-calling prompts
     tool_system_prompt: str
     tool_user_prompt: str
 
@@ -27,11 +19,13 @@ class InvestigationState(TypedDict, total=False):
     tool_messages: list[dict[str, Any]]
     tool_iterations: int
     tool_stop_reason: str
-
-    # Approval and error information
-    pending_approval_tool_calls: list[str]
     tool_error: str | None
 
-    # Final investigation
+    # Human approval / continuation data
+    pending_approval_tool_calls: list[str]
+    pending_tool_calls: list[dict[str, Any]]
+    tool_provider_context: Any
+
+    # Final output
     result: dict[str, Any]
     status: str
