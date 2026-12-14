@@ -62,15 +62,20 @@ def build_investigation_graph(
     return builder.compile()
 
 
+
 async def run_investigation(
     db: Session,
     incident_id,
     tool_loop=None,
     tool_system_prompt: str | None = None,
     tool_user_prompt: str | None = None,
+    investigation_runner=investigate_incident,
+    ai_runner=run_ai_investigation,
 ):
     graph = build_investigation_graph(
         db=db,
+        investigation_runner=investigation_runner,
+        ai_runner=ai_runner,
         tool_loop=tool_loop,
     )
 
@@ -79,12 +84,18 @@ async def run_investigation(
     }
 
     if tool_loop is not None:
-        if not isinstance(tool_system_prompt, str) or not tool_system_prompt.strip():
+        if (
+            not isinstance(tool_system_prompt, str)
+            or not tool_system_prompt.strip()
+        ):
             raise ValueError(
                 "tool_system_prompt is required when tool_loop is provided"
             )
 
-        if not isinstance(tool_user_prompt, str) or not tool_user_prompt.strip():
+        if (
+            not isinstance(tool_user_prompt, str)
+            or not tool_user_prompt.strip()
+        ):
             raise ValueError(
                 "tool_user_prompt is required when tool_loop is provided"
             )
@@ -95,6 +106,7 @@ async def run_investigation(
         })
 
     return await graph.ainvoke(initial_state)
+
 
 
 async def run_rule_based_investigation(db: Session, incident_id):
