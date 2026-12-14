@@ -45,7 +45,7 @@ def validate_input(state: InvestigationState) -> dict:
         try:
             incident_id = UUID(incident_id)
         except ValueError as exc:
-            raise ValueError("incident_id must be a valid UUID") from exc
+            raise ValueError("Invalid incident_id") from exc
 
     if not isinstance(incident_id, UUID):
         raise ValueError("incident_id must be a UUID")
@@ -85,8 +85,11 @@ def create_ai_investigation_node(
         incident_id = state.get("incident_id")
         report = state.get("investigation_report")
 
+        if incident_id is None:
+            raise ValueError("incident_id is required")
+
         if not isinstance(incident_id, UUID):
-            raise ValueError("A valid incident_id is required")
+            raise ValueError("incident_id must be a UUID")
 
         if not isinstance(report, dict):
             raise ValueError("investigation_report is required")
@@ -94,7 +97,7 @@ def create_ai_investigation_node(
         result = await ai_runner(db, incident_id, report)
 
         if not isinstance(result, dict):
-            raise ValueError("AI investigation runner must return a dictionary")
+            raise ValueError("AI investigation must return a dictionary")
 
         return {"ai_investigation_result": result}
 
