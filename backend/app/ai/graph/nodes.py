@@ -1,38 +1,22 @@
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
-from typing import Any, Awaitable, Callable
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy.orm import Session
-
 from app.ai.graph.state import InvestigationState
-from app.ai.tools.tool_calling_loop import (
-    ToolCallingLoop,
-    ToolCallingResult,
-)
-from app.services.investigation_service import investigate_incident
+from app.ai.tools.tool_calling_loop import ToolCallingResult
 from app.services.ai_investigation_service import run_ai_investigation
-
-
-InvestigationRunner = Callable[
-    [Session, UUID],
-    dict[str, Any]
-]
-
-AIInvestigationRunner = Callable[
-    [Session, UUID, dict[str, Any]],
-    Awaitable[dict[str, Any]]
-]
+from app.services.investigation_service import investigate_incident
 
 
 def _to_json_safe(value: Any) -> Any:
-    """Convert tool and generation results into serializable values."""
+    """Convert common Python values into JSON-compatible structures."""
 
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
 
-    if isinstance(value, (UUID, datetime, date)):
-        return str(value) if isinstance(value, UUID) else value.isoformat()
+    if isinstance(value, (UUID, date, datetime)):
+        return str(value)
 
     if is_dataclass(value) and not isinstance(value, type):
         return _to_json_safe(asdict(value))
@@ -49,84 +33,78 @@ def _to_json_safe(value: Any) -> Any:
     return str(value)
 
 
-def validate_input(state: InvestigationState) -> dict[str, Any]:
+def validate_input(state: InvestigationState) -> dict:
+    """Validate and normalize the incident ID."""
+
     incident_id = state.get("incident_id")
 
-    if incident_id is None:
+    if not incident_id:
         raise ValueError("incident_id is required")
 
-    if not isinstance(incident_id, UUID):
+    if isinstance(incident_id, str):
         try:
-            incident_id = UUID(str(incident_id))
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise ValueError("Invalid incident_id") from exc
+            incident_id = UUID(incident_id)
+        except ValueError as exc:
+            raise ValueError("incident_id must be a valid UUID") from exc
+
+    if not isinstance(incident_id, UUID):
+        raise ValueError("incident_id must be a UUID")
 
     return {"incident_id": incident_id}
 
 
 def create_rule_based_analysis_node(
-    db: Session,
-    investigation_runner: InvestigationRunner = investigate_incident
+    db,
+    investigation_runner=investigate_incident,
 ):
-    def run_rule_based_analysis(
-        state: InvestigationState
-    ) -> dict[str, Any]:
+    """Create the deterministic investigation node."""
 
-        incident_id = state["incident_id"]
+    def rule_based_analysis_node(state: InvestigationState) -> dict:
+        incident_id = state.get("incident_id")
+
+        if not isinstance(incident_id, UUID):
+            raise ValueError("A valid incident_id is required")
+
         report = investigation_runner(db, incident_id)
+
+        if not isinstance(report, dict):
+            raise ValueError("Investigation runner must return a dictionary")
 
         return {"investigation_report": report}
 
-    return run_rule_based_analysis
+    return rule_based_analysis_node
 
 
 def create_ai_investigation_node(
-    db: Session,
-    ai_runner: AIInvestigationRunner = run_ai_investigation
+    db,
+    ai_runner=run_ai_investigation,
 ):
-    async def run_ai_analysis(
-        state: InvestigationState
-    ) -> dict[str, Any]:
+    """Create the AI investigation node."""
 
+    async def ai_investigation_node(state: InvestigationState) -> dict:
         incident_id = state.get("incident_id")
         report = state.get("investigation_report")
 
-        if incident_id is None:
-            raise ValueError("incident_id is required")
-
         if not isinstance(incident_id, UUID):
-            raise ValueError("incident_id must be a UUID")
-
-        if report is None:
-            raise ValueError("investigation_report is required")
+            raise ValueError("A valid incident_id is required")
 
         if not isinstance(report, dict):
-            raise ValueError("investigation_report must be a dictionary")
+            raise ValueError("investigation_report is required")
 
         result = await ai_runner(db, incident_id, report)
 
         if not isinstance(result, dict):
-            raise ValueError(
-                "AI investigation must return a dictionary"
-            )
+            raise ValueError("AI investigation runner must return a dictionary")
 
         return {"ai_investigation_result": result}
 
-    return run_ai_analysis
+    return ai_investigation_node
 
 
-def create_tool_calling_node(tool_loop: ToolCallingLoop):
-    """
-    Create an async LangGraph node that runs the tool-calling loop.
+def create_tool_calling_node(tool_loop):
+    """Create the tool-calling node."""
 
-    The loop itself owns model generation, tool selection,
-    approval checks, and tool execution.
-    """
-
-    async def run_tool_calling(
-        state: InvestigationState
-    ) -> dict[str, Any]:
-
+    async def tool_calling_node(state: InvestigationState) -> dict:
         system_prompt = state.get("tool_system_prompt")
         user_prompt = state.get("tool_user_prompt")
 
@@ -136,53 +114,81 @@ def create_tool_calling_node(tool_loop: ToolCallingLoop):
         if not isinstance(user_prompt, str) or not user_prompt.strip():
             raise ValueError("tool_user_prompt is required")
 
-        result: ToolCallingResult = await tool_loop.run(
+        result = await tool_loop.run(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         )
 
         if not isinstance(result, ToolCallingResult):
-            raise TypeError(
-                "ToolCallingLoop must return a ToolCallingResult"
+            raise ValueError(
+                "Tool calling loop must return a ToolCallingResult"
             )
 
-        response_data = _to_json_safe(result.response)
-
-        tool_results_data = _to_json_safe(result.tool_results)
-        messages_data = _to_json_safe(result.messages)
+        pending_calls = getattr(result, "pending_tool_calls", []) or []
 
         return {
-            "tool_response": response_data,
-            "tool_results": tool_results_data,
-            "tool_messages": messages_data,
+            "tool_response": _to_json_safe(result.response),
+            "tool_results": _to_json_safe(result.tool_results),
+            "tool_messages": _to_json_safe(result.messages),
             "tool_iterations": result.iterations,
             "tool_stop_reason": result.stop_reason,
-            "pending_approval_tool_calls": (
+            "pending_approval_tool_calls": list(
                 result.pending_approval_tool_calls
             ),
+            "pending_tool_calls": _to_json_safe(pending_calls),
+            # Keep provider context intact for in-memory continuation.
+            # Durable persistence will require a compatible serializer.
+            "tool_provider_context": result.provider_context,
             "tool_error": result.error,
         }
 
-    return run_tool_calling
+    return tool_calling_node
 
 
-def finalize_investigation(
-    state: InvestigationState
-) -> dict[str, Any]:
+def finalize_investigation(state: InvestigationState) -> dict:
+    """Build the final result without hiding incomplete tool execution."""
 
     report = state.get("investigation_report")
 
-    if report is None:
-        raise ValueError("Investigation report is missing")
+    if not isinstance(report, dict):
+        raise ValueError("investigation_report is required")
+
+    tool_stop_reason = state.get("tool_stop_reason")
+
+    # Preserve old behavior when the optional tool node was not used.
+    status = "completed"
+
+    if tool_stop_reason == "approval_required":
+        status = "awaiting_approval"
+    elif tool_stop_reason == "max_iterations":
+        status = "incomplete"
+    elif tool_stop_reason in {
+        "invalid_tool_call",
+        "tool_execution_failed",
+    }:
+        status = "failed"
+
+    result = {
+        "incident_id": str(state["incident_id"]),
+        "investigation": report,
+        "ai_investigation": state.get("ai_investigation_result"),
+    }
+
+    # Add tool details only when the tool-calling node ran.
+    if tool_stop_reason is not None:
+        result["tool_investigation"] = {
+            "response": state.get("tool_response"),
+            "results": state.get("tool_results", []),
+            "iterations": state.get("tool_iterations", 0),
+            "stop_reason": tool_stop_reason,
+            "pending_approval_tool_calls": state.get(
+                "pending_approval_tool_calls", []
+            ),
+            "pending_tool_calls": state.get("pending_tool_calls", []),
+            "error": state.get("tool_error"),
+        }
 
     return {
-        "status": "completed",
-        "result": {
-            "incident_id": str(state["incident_id"]),
-            "generated_at": datetime.now().astimezone().isoformat(),
-            "investigation": report,
-            "ai_investigation": state.get(
-                "ai_investigation_result"
-            )
-        }
+        "status": status,
+        "result": _to_json_safe(result),
     }
