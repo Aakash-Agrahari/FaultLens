@@ -33,6 +33,7 @@ def test_registers_all_investigation_tools(registry):
         "get_incident_logs",
         "get_log_analysis",
         "get_rule_based_investigation",
+        "search_historical_incidents",
     }
 
     assert set(registry.get_tool_names()) == expected_tools
