@@ -240,3 +240,153 @@ def test_rule_based_investigation_converts_datetime_and_uuid(
 
     assert result["incident_id"] == str(incident_id)
     assert result["generated_at"] == generated_at.isoformat()
+
+
+def test_historical_search_returns_serializable_results(
+    registry,
+    monkeypatch,
+):
+    incident_id = uuid4()
+    created_at = datetime(
+        2026, 12, 13, tzinfo=timezone.utc
+    )
+
+    historical_incidents = [
+        {
+            "id": incident_id,
+            "title": "Database connection timeout",
+            "description": "Database connections were timing out.",
+            "severity": "high",
+            "status": "resolved",
+            "created_at": created_at,
+        }
+    ]
+
+    captured = {}
+
+    def fake_search(**kwargs):
+        captured.update(kwargs)
+        return historical_incidents
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "search_historical_incidents",
+        fake_search,
+    )
+
+    function = get_function(
+        registry,
+        "search_historical_incidents",
+    )
+
+    result = function(
+        query="database",
+        severity="high",
+        status="resolved",
+        limit=5,
+    )
+
+    assert result["query"] == "database"
+    assert result["total_returned"] == 1
+
+    assert result["incidents"][0]["id"] == str(incident_id)
+    assert result["incidents"][0]["created_at"] == (
+        created_at.isoformat()
+    )
+
+    assert captured["query"] == "database"
+    assert captured["severity"] == "high"
+    assert captured["status"] == "resolved"
+    assert captured["limit"] == 5
+
+
+def test_historical_search_supports_excluding_current_incident(
+    registry,
+    monkeypatch,
+):
+    current_incident_id = uuid4()
+    captured = {}
+
+    def fake_search(**kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "search_historical_incidents",
+        fake_search,
+    )
+
+    function = get_function(
+        registry,
+        "search_historical_incidents",
+    )
+
+    result = function(
+        query="database",
+        exclude_incident_id=str(current_incident_id),
+    )
+
+    assert result["total_returned"] == 0
+    assert captured["exclude_incident_id"] == current_incident_id
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["", "   ", None, 123],
+)
+def test_historical_search_rejects_invalid_query(
+    registry,
+    query,
+):
+    function = get_function(
+        registry,
+        "search_historical_incidents",
+    )
+
+    with pytest.raises(ValueError):
+        function(query=query)
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [0, 21, -1, True, 1.5],
+)
+def test_historical_search_rejects_invalid_limit(
+    registry,
+    limit,
+):
+    function = get_function(
+        registry,
+        "search_historical_incidents",
+    )
+
+    with pytest.raises(ValueError):
+        function(
+            query="database",
+            limit=limit,
+        )
+
+
+def test_historical_search_rejects_invalid_excluded_incident_id(
+    registry,
+):
+    function = get_function(
+        registry,
+        "search_historical_incidents",
+    )
+
+    with pytest.raises(ValueError, match="Invalid incident ID"):
+        function(
+            query="database",
+            exclude_incident_id="invalid-uuid",
+        )
+
+
+def test_historical_search_is_read_only(registry):
+    tool = registry.get_tool(
+        "search_historical_incidents"
+    )
+
+    assert tool.read_only is True
+    assert tool.requires_approval is False
