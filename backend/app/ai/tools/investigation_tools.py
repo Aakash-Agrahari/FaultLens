@@ -5,7 +5,10 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.ai.tools.tool_registry import ToolRegistry
-from app.services.incident_service import get_incident_by_id
+from app.services.incident_service import (
+    get_incident_by_id,
+    search_historical_incidents,
+)
 from app.services.log_service import (
     get_incident_logs,
     get_log_analysis,
@@ -14,6 +17,7 @@ from app.services.investigation_service import investigate_incident
 
 
 MAX_LOG_LIMIT = 200
+MAX_HISTORICAL_LIMIT = 20
 
 
 def _parse_incident_id(incident_id: str) -> UUID:
@@ -79,7 +83,6 @@ def register_investigation_tools(
 
         return _to_json(incident)
 
-    # Different name prevents collision with the imported service.
     def fetch_incident_logs_tool(
         incident_id: str,
         limit: int = 100,
@@ -94,9 +97,7 @@ def register_investigation_tools(
                 f"Limit must be between 1 and {MAX_LOG_LIMIT}."
             )
 
-        # Module-level service function; remains monkeypatchable in tests.
         logs = get_incident_logs(db, parsed_id)
-
         selected_logs = logs[:limit]
 
         return {
@@ -124,6 +125,76 @@ def register_investigation_tools(
         result = investigate_incident(db, parsed_id)
 
         return _to_json(result)
+
+    def search_historical_incidents_tool(
+        query: str,
+        severity: str | None = None,
+        status: str | None = None,
+        exclude_incident_id: str | None = None,
+        limit: int = 5,
+    ) -> dict[str, Any]:
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError(
+                "Search query must be a non-empty string."
+            )
+
+        if len(query.strip()) > 200:
+            raise ValueError(
+                "Search query cannot exceed 200 characters."
+            )
+
+        if severity is not None:
+            if not isinstance(severity, str) or not severity.strip():
+                raise ValueError(
+                    "Severity must be a non-empty string."
+                )
+
+        if status is not None:
+            if not isinstance(status, str) or not status.strip():
+                raise ValueError(
+                    "Status must be a non-empty string."
+                )
+
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("Limit must be an integer.")
+
+        if limit < 1 or limit > MAX_HISTORICAL_LIMIT:
+            raise ValueError(
+                f"Limit must be between 1 and {MAX_HISTORICAL_LIMIT}."
+            )
+
+        excluded_id = None
+
+        if exclude_incident_id is not None:
+            excluded_id = _parse_incident_id(
+                exclude_incident_id
+            )
+
+        incidents = search_historical_incidents(
+            db=db,
+            query=query.strip(),
+            severity=severity.strip() if severity else None,
+            status=status.strip() if status else None,
+            exclude_incident_id=excluded_id,
+            limit=limit,
+        )
+
+        serialized_incidents = _to_json(incidents)
+
+        return {
+            "query": query.strip(),
+            "filters": {
+                "severity": severity,
+                "status": status,
+                "excluded_incident_id": (
+                    str(excluded_id)
+                    if excluded_id is not None
+                    else None
+                ),
+            },
+            "total_returned": len(serialized_incidents),
+            "incidents": serialized_incidents,
+        }
 
     # Tool 1: Incident details
     registry.register(
@@ -225,6 +296,59 @@ def register_investigation_tools(
         read_only=True,
         requires_approval=False,
         timeout_seconds=20.0,
+    )
+
+    # Tool 5: Historical incident retrieval
+    registry.register(
+        name="search_historical_incidents",
+        description=(
+            "Search previous incidents by matching text in their "
+            "titles and descriptions. Optionally filter by severity "
+            "and status, exclude the incident currently being "
+            "investigated, and limit the number of results. "
+            "Use historical incidents as supporting context, not "
+            "as proof that the current incident has the same cause."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Text to search for in incident titles "
+                        "and descriptions."
+                    ),
+                },
+                "severity": {
+                    "type": "string",
+                    "description": "Optional severity filter.",
+                },
+                "status": {
+                    "type": "string",
+                    "description": "Optional status filter.",
+                },
+                "exclude_incident_id": {
+                    "type": "string",
+                    "description": (
+                        "Optional UUID of the current incident "
+                        "to exclude from historical results."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": (
+                        "Maximum number of results (1-20)."
+                    ),
+                    "default": 5,
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        function=search_historical_incidents_tool,
+        read_only=True,
+        requires_approval=False,
+        timeout_seconds=10.0,
     )
 
     return registry
