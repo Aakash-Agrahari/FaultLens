@@ -37,7 +37,7 @@ def test_registers_all_investigation_tools(registry):
     }
 
     assert set(registry.get_tool_names()) == expected_tools
-    assert registry.count() == 4
+    assert registry.count() == 5
 
 
 def test_all_investigation_tools_are_read_only(registry):
