@@ -12,6 +12,7 @@ from app.models.incident import Incident
 from app.models.log_entry import LogEntry
 
 from app.models.ai_investigation import IncidentInvestigation
+from app.models.approval_request import ApprovalRequest
 
 config = context.config
 
