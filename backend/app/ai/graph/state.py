@@ -24,6 +24,7 @@ class InvestigationState(TypedDict, total=False):
     # Human approval / continuation data
     pending_approval_tool_calls: list[str]
     pending_tool_calls: list[dict[str, Any]]
+    approval_request_ids: list[str]
     tool_provider_context: Any
 
     # Final output
