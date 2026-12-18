@@ -3,13 +3,11 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.orm import Session
-
 from app.ai.graph.state import InvestigationState
 from app.ai.tools.tool_calling_loop import ToolCallingResult
 from app.services.ai_investigation_service import run_ai_investigation
-from app.services.investigation_service import investigate_incident
 from app.services.approval_service import create_approval_request
+from app.services.investigation_service import investigate_incident
 
 
 def _to_json_safe(value: Any) -> Any:
@@ -19,7 +17,7 @@ def _to_json_safe(value: Any) -> Any:
         return value
 
     if isinstance(value, (UUID, date, datetime)):
-        return str(value) if isinstance(value, UUID) else value.isoformat()
+        return str(value)
 
     if is_dataclass(value) and not isinstance(value, type):
         return _to_json_safe(asdict(value))
@@ -57,7 +55,7 @@ def validate_input(state: InvestigationState) -> dict:
 
 
 def create_rule_based_analysis_node(
-    db: Session,
+    db,
     investigation_runner=investigate_incident,
 ):
     """Create the deterministic investigation node."""
@@ -81,7 +79,7 @@ def create_rule_based_analysis_node(
 
 
 def create_ai_investigation_node(
-    db: Session,
+    db,
     ai_runner=run_ai_investigation,
 ):
     """Create the AI investigation node."""
@@ -111,11 +109,14 @@ def create_ai_investigation_node(
     return ai_investigation_node
 
 
-def create_tool_calling_node(
-    tool_loop,
-    db: Session,
-):
-    """Create the tool-calling node with persistent approval recording."""
+def create_tool_calling_node(tool_loop, db=None):
+    """
+    Create the tool-calling node.
+
+    When a database session is supplied, persist approval-required
+    tool calls. Without a database session, preserve the original
+    standalone tool-calling behavior.
+    """
 
     async def tool_calling_node(state: InvestigationState) -> dict:
         system_prompt = state.get("tool_system_prompt")
@@ -128,9 +129,6 @@ def create_tool_calling_node(
         if not isinstance(user_prompt, str) or not user_prompt.strip():
             raise ValueError("tool_user_prompt is required")
 
-        if not isinstance(incident_id, UUID):
-            raise ValueError("A valid incident_id is required")
-
         result = await tool_loop.run(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -142,25 +140,60 @@ def create_tool_calling_node(
             )
 
         pending_calls = result.pending_tool_calls or []
+        pending_approval_ids = set(
+            result.pending_approval_tool_calls or []
+        )
 
         approval_request_ids = []
 
-        # Only persist tool calls explicitly identified by the
-        # ToolCallingLoop as requiring approval.
-        pending_approval_ids = set(
-            result.pending_approval_tool_calls
-        )
-
         for tool_call in pending_calls:
-            if tool_call.id not in pending_approval_ids:
+            # Support both provider-neutral ToolCall objects
+            # and dictionary representations.
+            if isinstance(tool_call, dict):
+                call_id = tool_call.get("id")
+                tool_name = tool_call.get("name")
+                arguments = tool_call.get("arguments", {})
+            else:
+                call_id = tool_call.id
+                tool_name = tool_call.name
+                arguments = tool_call.arguments
+
+            if call_id not in pending_approval_ids:
                 continue
+
+            # Do not persist anything when no DB session is supplied.
+            if db is None:
+                continue
+
+            # Incident ID is mandatory when creating a persistent
+            # approval request, but not for standalone node execution.
+            if not isinstance(incident_id, UUID):
+                raise ValueError(
+                    "A valid incident_id is required to persist "
+                    "approval requests"
+                )
+
+            if not isinstance(arguments, dict):
+                raise ValueError(
+                    "Approval tool arguments must be a dictionary"
+                )
+
+            if not isinstance(call_id, str) or not call_id.strip():
+                raise ValueError(
+                    "Approval tool call ID is required"
+                )
+
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                raise ValueError(
+                    "Approval tool name is required"
+                )
 
             approval_request = create_approval_request(
                 db=db,
                 incident_id=incident_id,
-                tool_call_id=tool_call.id,
-                tool_name=tool_call.name,
-                arguments=tool_call.arguments,
+                tool_call_id=call_id,
+                tool_name=tool_name,
+                arguments=arguments,
             )
 
             approval_request_ids.append(
@@ -174,7 +207,7 @@ def create_tool_calling_node(
             "tool_iterations": result.iterations,
             "tool_stop_reason": result.stop_reason,
             "pending_approval_tool_calls": list(
-                result.pending_approval_tool_calls
+                result.pending_approval_tool_calls or []
             ),
             "pending_tool_calls": _to_json_safe(pending_calls),
             "tool_provider_context": result.provider_context,
@@ -195,14 +228,13 @@ def finalize_investigation(state: InvestigationState) -> dict:
 
     tool_stop_reason = state.get("tool_stop_reason")
 
+    # Preserve old behavior when the optional tool node was not used.
     status = "completed"
 
     if tool_stop_reason == "approval_required":
         status = "awaiting_approval"
-
     elif tool_stop_reason == "max_iterations":
         status = "incomplete"
-
     elif tool_stop_reason in {
         "invalid_tool_call",
         "tool_execution_failed",
@@ -212,11 +244,10 @@ def finalize_investigation(state: InvestigationState) -> dict:
     result = {
         "incident_id": str(state["incident_id"]),
         "investigation": report,
-        "ai_investigation": state.get(
-            "ai_investigation_result"
-        ),
+        "ai_investigation": state.get("ai_investigation_result"),
     }
 
+    # Add tool details only when the tool-calling node ran.
     if tool_stop_reason is not None:
         result["tool_investigation"] = {
             "response": state.get("tool_response"),
@@ -226,9 +257,7 @@ def finalize_investigation(state: InvestigationState) -> dict:
             "pending_approval_tool_calls": state.get(
                 "pending_approval_tool_calls", []
             ),
-            "pending_tool_calls": state.get(
-                "pending_tool_calls", []
-            ),
+            "pending_tool_calls": state.get("pending_tool_calls", []),
             "approval_request_ids": state.get(
                 "approval_request_ids", []
             ),
