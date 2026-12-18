@@ -9,6 +9,7 @@ from app.ai.graph.nodes import (
     create_tool_calling_node,
     finalize_investigation,
 )
+
 from app.services.investigation_service import investigate_incident
 from app.services.ai_investigation_service import run_ai_investigation
 
@@ -42,7 +43,10 @@ def build_investigation_graph(
     if tool_loop is not None:
         builder.add_node(
             "tool_calling",
-            create_tool_calling_node(tool_loop),
+            create_tool_calling_node(
+                tool_loop=tool_loop,
+                db=db,
+            ),
         )
 
     builder.add_node("finalize", finalize_investigation)
@@ -60,7 +64,6 @@ def build_investigation_graph(
     builder.add_edge("finalize", END)
 
     return builder.compile()
-
 
 
 async def run_investigation(
@@ -106,7 +109,6 @@ async def run_investigation(
         })
 
     return await graph.ainvoke(initial_state)
-
 
 
 async def run_rule_based_investigation(db: Session, incident_id):
