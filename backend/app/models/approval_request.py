@@ -38,6 +38,16 @@ class ApprovalRequest(Base):
         index=True,
     )
 
+    checkpoint_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "investigation_checkpoints.id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
+
     tool_call_id: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
