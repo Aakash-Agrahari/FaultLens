@@ -33,6 +33,7 @@ def create_approval_request(
     tool_name: str,
     arguments: dict,
     ttl_hours: int = DEFAULT_APPROVAL_TTL_HOURS,
+    checkpoint_id: uuid.UUID | None = None,
 ) -> ApprovalRequest:
     if not isinstance(arguments, dict):
         raise ValueError("Tool arguments must be a dictionary.")
@@ -65,6 +66,7 @@ def create_approval_request(
             datetime.now(timezone.utc)
             + timedelta(hours=ttl_hours)
         ),
+        checkpoint_id=checkpoint_id,
     )
 
     db.add(request)
