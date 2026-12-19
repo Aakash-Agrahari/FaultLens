@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.tools.tool_calling_loop import ToolCallingResult
 from app.models.investigation_checkpoint import InvestigationCheckpoint
-
+from types import SimpleNamespace
 
 def _to_json_safe(value: Any) -> Any:
     """Convert supported values into JSON-compatible data."""
@@ -23,6 +23,9 @@ def _to_json_safe(value: Any) -> Any:
 
     if is_dataclass(value) and not isinstance(value, type):
         return _to_json_safe(asdict(value))
+
+    if isinstance(value, SimpleNamespace):
+        return _to_json_safe(vars(value))
 
     if isinstance(value, dict):
         result = {}
