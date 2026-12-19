@@ -8,6 +8,9 @@ from app.ai.tools.tool_calling_loop import ToolCallingResult
 from app.services.ai_investigation_service import run_ai_investigation
 from app.services.approval_service import create_approval_request
 from app.services.investigation_service import investigate_incident
+from app.services.checkpoint_service import (
+    create_investigation_checkpoint,
+)
 
 
 def _to_json_safe(value: Any) -> Any:
@@ -146,59 +149,56 @@ def create_tool_calling_node(tool_loop, db=None):
 
         approval_request_ids = []
 
-        for tool_call in pending_calls:
-            # Support both provider-neutral ToolCall objects
-            # and dictionary representations.
-            if isinstance(tool_call, dict):
-                call_id = tool_call.get("id")
-                tool_name = tool_call.get("name")
-                arguments = tool_call.get("arguments", {})
-            else:
-                call_id = tool_call.id
-                tool_name = tool_call.name
-                arguments = tool_call.arguments
+        checkpoint = None
 
-            if call_id not in pending_approval_ids:
-                continue
-
-            # Do not persist anything when no DB session is supplied.
-            if db is None:
-                continue
-
-            # Incident ID is mandatory when creating a persistent
-            # approval request, but not for standalone node execution.
+        if pending_approval_ids and db is not None:
             if not isinstance(incident_id, UUID):
                 raise ValueError(
-                    "A valid incident_id is required to persist "
-                    "approval requests"
+                    "A valid incident_id is required to persist approval requests."
                 )
 
-            if not isinstance(arguments, dict):
-                raise ValueError(
-                    "Approval tool arguments must be a dictionary"
-                )
-
-            if not isinstance(call_id, str) or not call_id.strip():
-                raise ValueError(
-                    "Approval tool call ID is required"
-                )
-
-            if not isinstance(tool_name, str) or not tool_name.strip():
-                raise ValueError(
-                    "Approval tool name is required"
-                )
-
-            approval_request = create_approval_request(
+            checkpoint = create_investigation_checkpoint(
                 db=db,
                 incident_id=incident_id,
-                tool_call_id=call_id,
-                tool_name=tool_name,
-                arguments=arguments,
+                result=result,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
             )
 
-            approval_request_ids.append(
-                str(approval_request.id)
-            )
+            for tool_call in pending_calls:
+                if isinstance(tool_call, dict):
+                    call_id = tool_call.get("id")
+                    tool_name = tool_call.get("name")
+                    arguments = tool_call.get("arguments", {})
+                else:
+                    call_id = tool_call.id
+                    tool_name = tool_call.name
+                    arguments = tool_call.arguments
+
+                if call_id not in pending_approval_ids:
+                    continue
+
+                if not isinstance(arguments, dict):
+                    raise ValueError(
+                        "Approval tool arguments must be a dictionary."
+                    )
+
+                if not isinstance(call_id, str) or not call_id.strip():
+                    raise ValueError("Approval tool call ID is required.")
+
+                if not isinstance(tool_name, str) or not tool_name.strip():
+                    raise ValueError("Approval tool name is required.")
+
+                approval_request = create_approval_request(
+                    db=db,
+                    incident_id=incident_id,
+                    tool_call_id=call_id,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    checkpoint_id=checkpoint.id,
+                )
+
+                approval_request_ids.append(str(approval_request.id))
 
         return {
             "tool_response": _to_json_safe(result.response),
