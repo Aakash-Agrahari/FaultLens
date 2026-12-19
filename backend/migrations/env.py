@@ -13,6 +13,7 @@ from app.models.log_entry import LogEntry
 
 from app.models.ai_investigation import IncidentInvestigation
 from app.models.approval_request import ApprovalRequest
+from app.models.investigation_checkpoint import InvestigationCheckpoint
 
 config = context.config
 
