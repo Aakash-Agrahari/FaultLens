@@ -14,6 +14,12 @@ from app.services.approval_service import (
     get_approval_request,
     list_pending_approvals,
 )
+from app.services.approval_resume_service import (
+    resume_approved_investigation,
+)
+from app.ai.tools.investigation_tool_loop import (
+    create_investigation_tool_loop,
+)
 
 
 router = APIRouter(
@@ -71,16 +77,16 @@ def approve_request(
 
     except ValueError as exc:
         message = str(exc)
-
-        if message == "Approval request not found.":
-            code = status.HTTP_404_NOT_FOUND
-        else:
-            code = status.HTTP_409_CONFLICT
+        code = (
+            status.HTTP_404_NOT_FOUND
+            if message == "Approval request not found."
+            else status.HTTP_409_CONFLICT
+        )
 
         raise HTTPException(
             status_code=code,
             detail=message,
-        )
+        ) from exc
 
 
 @router.post(
@@ -102,13 +108,49 @@ def reject_request(
 
     except ValueError as exc:
         message = str(exc)
-
-        if message == "Approval request not found.":
-            code = status.HTTP_404_NOT_FOUND
-        else:
-            code = status.HTTP_409_CONFLICT
+        code = (
+            status.HTTP_404_NOT_FOUND
+            if message == "Approval request not found."
+            else status.HTTP_409_CONFLICT
+        )
 
         raise HTTPException(
             status_code=code,
             detail=message,
+        ) from exc
+
+
+@router.post(
+    "/checkpoints/{checkpoint_id}/resume",
+)
+async def resume_approved_checkpoint(
+    checkpoint_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    try:
+        tool_loop = await create_investigation_tool_loop()
+
+        result = await resume_approved_investigation(
+            db=db,
+            checkpoint_id=checkpoint_id,
+            tool_loop=tool_loop,
         )
+
+        return {
+            "checkpoint_id": str(checkpoint_id),
+            "status": result.stop_reason,
+            "iterations": result.iterations,
+            "error": result.error,
+        }
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
