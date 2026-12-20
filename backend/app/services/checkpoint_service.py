@@ -6,14 +6,13 @@ from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.ai.providers.base import GenerationResult, ToolCall
 from app.ai.tools.tool_calling_loop import ToolCallingResult
 from app.ai.tools.tool_executor import ToolExecutionResult
 from app.models.investigation_checkpoint import InvestigationCheckpoint
-
 
 def _to_json_safe(value: Any) -> Any:
     """Convert supported values into strict JSON-compatible data."""
@@ -349,3 +348,113 @@ def lock_pending_checkpoint(
         )
 
     return checkpoint
+
+
+def claim_pending_checkpoint(
+    db: Session,
+    checkpoint_id: uuid.UUID,
+) -> InvestigationCheckpoint | None:
+    """
+    Atomically claim a checkpoint for resumption.
+
+    Returns None if the checkpoint does not exist.
+    Raises ValueError if it has already been claimed or completed.
+    """
+
+    if not isinstance(checkpoint_id, uuid.UUID):
+        raise ValueError("A valid checkpoint_id is required.")
+
+    try:
+        statement = (
+            update(InvestigationCheckpoint)
+            .where(
+                InvestigationCheckpoint.id == checkpoint_id,
+                InvestigationCheckpoint.status == "awaiting_approval",
+            )
+            .values(status="resuming")
+        )
+
+        result = db.execute(statement)
+
+        if result.rowcount != 1:
+            db.rollback()
+
+            checkpoint = db.get(
+                InvestigationCheckpoint,
+                checkpoint_id,
+                populate_existing=True,
+            )
+
+            if checkpoint is None:
+                return None
+
+            raise ValueError(
+                f"Checkpoint cannot be resumed because its status is "
+                f"'{checkpoint.status}'."
+            )
+
+        # Commit the claim before any tool execution.
+        db.commit()
+
+        checkpoint = db.get(
+            InvestigationCheckpoint,
+            checkpoint_id,
+            populate_existing=True,
+        )
+
+        if checkpoint is None:
+            raise RuntimeError("Claimed checkpoint could not be reloaded.")
+
+        return checkpoint
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def mark_checkpoint_resumed(
+    db: Session,
+    checkpoint_id: uuid.UUID,
+) -> None:
+    """Mark a successfully resumed checkpoint as completed."""
+
+    result = db.execute(
+        update(InvestigationCheckpoint)
+        .where(
+            InvestigationCheckpoint.id == checkpoint_id,
+            InvestigationCheckpoint.status == "resuming",
+        )
+        .values(status="resumed")
+    )
+
+    if result.rowcount != 1:
+        db.rollback()
+        raise ValueError(
+            "Checkpoint could not be marked as resumed."
+        )
+
+    db.commit()
+
+
+def mark_checkpoint_failed(
+    db: Session,
+    checkpoint_id: uuid.UUID,
+) -> None:
+    """Mark a failed resumption attempt."""
+
+    result = db.execute(
+        update(InvestigationCheckpoint)
+        .where(
+            InvestigationCheckpoint.id == checkpoint_id,
+            InvestigationCheckpoint.status == "resuming",
+        )
+        .values(status="failed")
+    )
+
+    if result.rowcount != 1:
+        db.rollback()
+        raise ValueError(
+            "Checkpoint could not be marked as failed."
+        )
+
+    db.commit()
