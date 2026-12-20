@@ -20,7 +20,7 @@ from app.services.checkpoint_service import (
 from app.services.approval_service import create_approval_request
 
 
-def resume_approved_investigation(
+async def resume_approved_investigation(
     db: Session,
     checkpoint_id: uuid.UUID,
     tool_loop: ToolCallingLoop,
@@ -115,13 +115,12 @@ def resume_approved_investigation(
         raise ValueError("Checkpoint not found.")
 
     try:
-        result = await_tool_loop_resume(
-            tool_loop=tool_loop,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            previous_result=previous_result,
-            approval_decisions=approval_decisions,
-        )
+        result = await tool_loop.resume(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        previous_result=previous_result,
+        approval_decisions=approval_decisions,
+    )
 
         if not isinstance(result, ToolCallingResult):
             raise TypeError("Tool loop returned an invalid result.")
