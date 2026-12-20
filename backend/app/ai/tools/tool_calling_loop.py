@@ -187,11 +187,12 @@ class ToolCallingLoop:
     ) -> bool:
         """Check approval using trusted server-side metadata."""
 
-        registered_tool = self.registry.get_tool(
-            tool_call.name
-        )
-
-        if registered_tool is None:
+        try:
+            registered_tool = self.registry.get_tool(
+                tool_call.name
+            )
+        except KeyError:
+            # Unknown tools cannot be approved or executed.
             return False
 
         return (
