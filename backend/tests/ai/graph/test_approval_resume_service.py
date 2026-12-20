@@ -4,12 +4,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.ai.tools.tool_calling_loop import (
-    ToolCall,
-    ToolCallingResult,
-)
+from app.ai.tools.tool_calling_loop import ToolCall, ToolCallingResult
+from app.services import approval_resume_service as service
 from app.services.approval_service import _arguments_hash
-import app.services.approval_resume_service as service
 
 
 def make_tool_call():
@@ -43,12 +40,13 @@ def make_checkpoint():
 
 
 def make_approval(status="approved"):
-    call = make_tool_call()
+    arguments = {"service": "api"}
 
     return SimpleNamespace(
-        tool_call_id=call.id,
-        tool_name=call.name,
-        arguments_hash=_arguments_hash(call.arguments),
+        tool_call_id="call-123",
+        tool_name="restart_service",
+        arguments=arguments,
+        arguments_hash=_arguments_hash(arguments),
         status=status,
     )
 
@@ -62,97 +60,103 @@ class FakeScalars:
 
 
 class FakeDB:
-    def __init__(self, approval_rows):
+    def __init__(self, checkpoint, approval_rows):
+        self.checkpoint = checkpoint
         self.approval_rows = approval_rows
 
     def get(self, model, checkpoint_id):
-        return checkpoint
+        if checkpoint_id == self.checkpoint.id:
+            return self.checkpoint
+        return None
 
     def scalars(self, statement):
         return FakeScalars(self.approval_rows)
 
 
 @pytest.fixture
-def checkpoint():
-    return make_checkpoint()
-
-
-@pytest.fixture
-def setup_resume(monkeypatch, checkpoint):
+def setup_resume(monkeypatch):
+    checkpoint = make_checkpoint()
     previous_result = make_previous_result()
 
-    db = FakeDB([make_approval()])
+    db = FakeDB(
+        checkpoint=checkpoint,
+        approval_rows=[make_approval()],
+    )
+
+    resumed_checkpoint_ids = []
+    failed_checkpoint_ids = []
+
+    def fake_restore(checkpoint_obj):
+        return (
+            "system prompt",
+            "user prompt",
+            previous_result,
+        )
+
+    def fake_claim(fake_db, checkpoint_id):
+        if checkpoint.status != "awaiting_approval":
+            return None
+
+        checkpoint.status = "resuming"
+        return checkpoint
+
+    def fake_mark_resumed(fake_db, checkpoint_id):
+        checkpoint.status = "resumed"
+        resumed_checkpoint_ids.append(checkpoint_id)
+
+    def fake_mark_failed(fake_db, checkpoint_id):
+        checkpoint.status = "failed"
+        failed_checkpoint_ids.append(checkpoint_id)
 
     monkeypatch.setattr(
         service,
         "restore_tool_calling_result",
-        lambda item: (
-            "System prompt",
-            "Investigate incident",
-            previous_result,
-        ),
+        fake_restore,
     )
-
     monkeypatch.setattr(
         service,
         "claim_pending_checkpoint",
-        lambda db, checkpoint_id: checkpoint,
+        fake_claim,
+    )
+    monkeypatch.setattr(
+        service,
+        "mark_checkpoint_resumed",
+        fake_mark_resumed,
+    )
+    monkeypatch.setattr(
+        service,
+        "mark_checkpoint_failed",
+        fake_mark_failed,
     )
 
-    resumed_calls = []
-
-    async def fake_resume(**kwargs):
-        resumed_calls.append(kwargs)
-
-        return ToolCallingResult(
-            response=None,
-            iterations=2,
-            tool_results=[],
-            messages=[],
-            stop_reason="completed",
-            pending_approval_tool_calls=[],
-            pending_tool_calls=[],
-            provider_context=None,
-            error=None,
-        )
+    completed_result = ToolCallingResult(
+        response=None,
+        iterations=2,
+        tool_results=[],
+        messages=[],
+        stop_reason="completed",
+        pending_approval_tool_calls=[],
+        pending_tool_calls=[],
+        provider_context=None,
+        error=None,
+    )
 
     tool_loop = SimpleNamespace(
-        resume=AsyncMock(side_effect=fake_resume)
+        resume=AsyncMock(return_value=completed_result)
     )
 
-    state = {
+    return {
         "db": db,
         "checkpoint": checkpoint,
         "previous_result": previous_result,
         "tool_loop": tool_loop,
-        "resumed_calls": resumed_calls,
-        "resumed": [],
-        "failed": [],
+        "resumed_checkpoint_ids": resumed_checkpoint_ids,
+        "failed_checkpoint_ids": failed_checkpoint_ids,
     }
-
-    monkeypatch.setattr(
-        service,
-        "mark_checkpoint_resumed",
-        lambda db, checkpoint_id: state["resumed"].append(
-            checkpoint_id
-        ),
-    )
-
-    monkeypatch.setattr(
-        service,
-        "mark_checkpoint_failed",
-        lambda db, checkpoint_id: state["failed"].append(
-            checkpoint_id
-        ),
-    )
-
-    return state
 
 
 @pytest.mark.anyio
-async def test_successfully_resumes_approved_investigation(
-    setup_resume,
-):
+async def test_successfully_resumes_approved_investigation(setup_resume):
     state = setup_resume
 
     result = await service.resume_approved_investigation(
@@ -163,22 +167,22 @@ async def test_successfully_resumes_approved_investigation(
 
     assert result.stop_reason == "completed"
 
-    state["tool_loop"].resume.assert_awaited_once()
+    state["tool_loop"].resume.assert_awaited_once_with(
+        system_prompt="system prompt",
+        user_prompt="user prompt",
+        previous_result=state["previous_result"],
+        approval_decisions={"call-123": True},
+    )
 
-    call_kwargs = state["resumed_calls"][0]
-
-    assert call_kwargs["approval_decisions"] == {
-        "call-123": True
-    }
-
-    assert state["resumed"] == [state["checkpoint"].id]
-    assert state["failed"] == []
+    assert state["checkpoint"].status == "resumed"
+    assert state["resumed_checkpoint_ids"] == [
+        state["checkpoint"].id
+    ]
+    assert state["failed_checkpoint_ids"] == []
 
 
 @pytest.mark.anyio
-async def test_rejected_approval_is_passed_as_false(
-    setup_resume,
-):
+async def test_rejected_approval_is_passed_as_false(setup_resume):
     state = setup_resume
 
     state["db"].approval_rows = [
@@ -191,7 +195,7 @@ async def test_rejected_approval_is_passed_as_false(
         tool_loop=state["tool_loop"],
     )
 
-    call_kwargs = state["resumed_calls"][0]
+    call_kwargs = state["tool_loop"].resume.await_args.kwargs
 
     assert call_kwargs["approval_decisions"] == {
         "call-123": False
@@ -199,9 +203,7 @@ async def test_rejected_approval_is_passed_as_false(
 
 
 @pytest.mark.anyio
-async def test_pending_approval_prevents_resume(
-    setup_resume,
-):
+async def test_pending_approval_prevents_resume(setup_resume):
     state = setup_resume
 
     state["db"].approval_rows = [
@@ -219,13 +221,11 @@ async def test_pending_approval_prevents_resume(
         )
 
     state["tool_loop"].resume.assert_not_awaited()
-    assert state["resumed"] == []
+    assert state["checkpoint"].status == "awaiting_approval"
 
 
 @pytest.mark.anyio
-async def test_invalid_approval_arguments_prevent_resume(
-    setup_resume,
-):
+async def test_invalid_approval_arguments_prevent_resume(setup_resume):
     state = setup_resume
 
     approval = make_approval()
@@ -244,12 +244,11 @@ async def test_invalid_approval_arguments_prevent_resume(
         )
 
     state["tool_loop"].resume.assert_not_awaited()
+    assert state["checkpoint"].status == "awaiting_approval"
 
 
 @pytest.mark.anyio
-async def test_checkpoint_cannot_be_resumed_twice(
-    setup_resume,
-):
+async def test_checkpoint_cannot_be_resumed_twice(setup_resume):
     state = setup_resume
 
     state["checkpoint"].status = "resumed"
@@ -268,9 +267,7 @@ async def test_checkpoint_cannot_be_resumed_twice(
 
 
 @pytest.mark.anyio
-async def test_failed_tool_loop_marks_checkpoint_failed(
-    setup_resume,
-):
+async def test_failed_tool_loop_marks_checkpoint_failed(setup_resume):
     state = setup_resume
 
     async def fail_resume(**kwargs):
@@ -290,5 +287,8 @@ async def test_failed_tool_loop_marks_checkpoint_failed(
             tool_loop=state["tool_loop"],
         )
 
-    assert state["failed"] == [state["checkpoint"].id]
-    assert state["resumed"] == []
+    assert state["checkpoint"].status == "failed"
+    assert state["failed_checkpoint_ids"] == [
+        state["checkpoint"].id
+    ]
+    assert state["resumed_checkpoint_ids"] == []
