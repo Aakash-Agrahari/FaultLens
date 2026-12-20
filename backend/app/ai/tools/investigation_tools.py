@@ -1,3 +1,5 @@
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -18,6 +20,27 @@ from app.services.investigation_service import investigate_incident
 
 MAX_LOG_LIMIT = 200
 MAX_HISTORICAL_LIMIT = 20
+
+
+@contextmanager
+def _tool_db_session(
+    db: Session | None,
+    session_factory: Callable[[], Session] | None,
+) -> Iterator[Session]:
+    """Use a separate database session for each tool execution."""
+    if session_factory is not None:
+        with session_factory() as tool_db:
+            yield tool_db
+        return
+
+    # Backward compatibility for existing tests and callers.
+    if db is not None:
+        yield db
+        return
+
+    raise RuntimeError(
+        "No database session or session factory configured."
+    )
 
 
 def _parse_incident_id(incident_id: str) -> UUID:
@@ -67,7 +90,8 @@ def _to_json(value: Any) -> Any:
 
 def register_investigation_tools(
     registry: ToolRegistry,
-    db: Session,
+    db: Session | None = None,
+    session_factory: Callable[[], Session] | None = None,
 ) -> ToolRegistry:
     """Register read-only incident investigation tools."""
 
@@ -76,12 +100,13 @@ def register_investigation_tools(
     ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
-        incident = get_incident_by_id(db, parsed_id)
+        with _tool_db_session(db, session_factory) as tool_db:
+            incident = get_incident_by_id(tool_db, parsed_id)
 
-        if incident is None:
-            raise ValueError("Incident not found.")
+            if incident is None:
+                raise ValueError("Incident not found.")
 
-        return _to_json(incident)
+            return _to_json(incident)
 
     def fetch_incident_logs_tool(
         incident_id: str,
@@ -97,34 +122,35 @@ def register_investigation_tools(
                 f"Limit must be between 1 and {MAX_LOG_LIMIT}."
             )
 
-        logs = get_incident_logs(db, parsed_id)
-        selected_logs = logs[:limit]
+        with _tool_db_session(db, session_factory) as tool_db:
+            logs = get_incident_logs(tool_db, parsed_id)
+            selected_logs = logs[:limit]
 
-        return {
-            "incident_id": str(parsed_id),
-            "total_entries": len(logs),
-            "returned_entries": len(selected_logs),
-            "truncated": len(logs) > limit,
-            "logs": _to_json(selected_logs),
-        }
+            return {
+                "incident_id": str(parsed_id),
+                "total_entries": len(logs),
+                "returned_entries": len(selected_logs),
+                "truncated": len(logs) > limit,
+                "logs": _to_json(selected_logs),
+            }
 
     def get_incident_log_analysis(
         incident_id: str,
     ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
-        result = get_log_analysis(db, parsed_id)
-
-        return _to_json(result)
+        with _tool_db_session(db, session_factory) as tool_db:
+            result = get_log_analysis(tool_db, parsed_id)
+            return _to_json(result)
 
     def get_rule_based_investigation(
         incident_id: str,
     ) -> dict[str, Any]:
         parsed_id = _parse_incident_id(incident_id)
 
-        result = investigate_incident(db, parsed_id)
-
-        return _to_json(result)
+        with _tool_db_session(db, session_factory) as tool_db:
+            result = investigate_incident(tool_db, parsed_id)
+            return _to_json(result)
 
     def search_historical_incidents_tool(
         query: str,
@@ -170,33 +196,33 @@ def register_investigation_tools(
                 exclude_incident_id
             )
 
-        incidents = search_historical_incidents(
-            db=db,
-            query=query.strip(),
-            severity=severity.strip() if severity else None,
-            status=status.strip() if status else None,
-            exclude_incident_id=excluded_id,
-            limit=limit,
-        )
+        with _tool_db_session(db, session_factory) as tool_db:
+            incidents = search_historical_incidents(
+                db=tool_db,
+                query=query.strip(),
+                severity=severity.strip() if severity else None,
+                status=status.strip() if status else None,
+                exclude_incident_id=excluded_id,
+                limit=limit,
+            )
 
-        serialized_incidents = _to_json(incidents)
+            serialized_incidents = _to_json(incidents)
 
-        return {
-            "query": query.strip(),
-            "filters": {
-                "severity": severity,
-                "status": status,
-                "excluded_incident_id": (
-                    str(excluded_id)
-                    if excluded_id is not None
-                    else None
-                ),
-            },
-            "total_returned": len(serialized_incidents),
-            "incidents": serialized_incidents,
-        }
+            return {
+                "query": query.strip(),
+                "filters": {
+                    "severity": severity,
+                    "status": status,
+                    "excluded_incident_id": (
+                        str(excluded_id)
+                        if excluded_id is not None
+                        else None
+                    ),
+                },
+                "total_returned": len(serialized_incidents),
+                "incidents": serialized_incidents,
+            }
 
-    # Tool 1: Incident details
     registry.register(
         name="get_incident_details",
         description=(
@@ -220,7 +246,6 @@ def register_investigation_tools(
         timeout_seconds=10.0,
     )
 
-    # Tool 2: Incident logs
     registry.register(
         name="get_incident_logs",
         description=(
@@ -250,7 +275,6 @@ def register_investigation_tools(
         timeout_seconds=15.0,
     )
 
-    # Tool 3: Log analysis
     registry.register(
         name="get_log_analysis",
         description=(
@@ -274,7 +298,6 @@ def register_investigation_tools(
         timeout_seconds=15.0,
     )
 
-    # Tool 4: Complete rule-based investigation
     registry.register(
         name="get_rule_based_investigation",
         description=(
@@ -298,7 +321,6 @@ def register_investigation_tools(
         timeout_seconds=20.0,
     )
 
-    # Tool 5: Historical incident retrieval
     registry.register(
         name="search_historical_incidents",
         description=(
@@ -336,9 +358,7 @@ def register_investigation_tools(
                 },
                 "limit": {
                     "type": "integer",
-                    "description": (
-                        "Maximum number of results (1-20)."
-                    ),
+                    "description": "Maximum number of results (1-20).",
                     "default": 5,
                 },
             },
