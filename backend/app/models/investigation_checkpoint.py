@@ -20,7 +20,8 @@ class InvestigationCheckpoint(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('awaiting_approval', 'resumed', 'failed', 'expired')",
+            "status IN "
+            "('awaiting_approval', 'resuming', 'resumed', 'failed', 'expired')",
             name="ck_investigation_checkpoints_status",
         ),
     )
