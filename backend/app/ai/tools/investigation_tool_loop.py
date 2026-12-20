@@ -1,4 +1,5 @@
 from app.db.database import SessionLocal
+
 from app.ai.providers.base import GenerationRequest
 from app.ai.router.provider_registry import provider_registry
 from app.ai.router.provider_setup import initialize_providers
@@ -13,8 +14,8 @@ from app.ai.tools.tool_calling_loop import ToolCallingLoop
 from app.ai.tools.investigation_tools import register_investigation_tools
 
 
-async def create_investigation_tool_loop():
-    """Create a tool loop using dynamically discovered providers."""
+async def create_investigation_tool_loop() -> ToolCallingLoop:
+    """Create a tool-calling loop with dynamic model selection."""
 
     initialize_providers()
 
@@ -22,7 +23,9 @@ async def create_investigation_tool_loop():
     catalog_result = await catalog.refresh_all()
 
     if not catalog_result["models"]:
-        raise RuntimeError("No available models for tool investigation.")
+        raise RuntimeError(
+            "No available models for tool investigation."
+        )
 
     selector = ModelSelector(catalog)
     fallback = FallbackExecutor(selector)
@@ -37,13 +40,13 @@ async def create_investigation_tool_loop():
     executor = ToolExecutor(registry)
 
     async def generate(request: GenerationRequest):
+        combined_prompt = (
+            request.system_prompt or ""
+        ) + (request.user_prompt or "")
+
         estimated_tokens = max(
             1,
-            (
-                len(request.system_prompt or "")
-                + len(request.user_prompt or "")
-                + 3
-            ) // 4,
+            (len(combined_prompt) + 3) // 4,
         )
 
         return await fallback.generate(
