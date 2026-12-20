@@ -116,12 +116,12 @@ class ToolCallingLoop:
         pending_ids = []
 
         for tool_call in tool_calls:
-            registered_tool = self.registry.get_tool(
-                tool_call.name
-            )
-
-            # Unknown tools will be rejected by ToolExecutor.
-            if registered_tool is None:
+            try:
+                registered_tool = self.registry.get_tool(
+                    tool_call.name
+                )
+            except KeyError:
+                # Unknown tools are rejected by ToolExecutor.
                 continue
 
             if (
