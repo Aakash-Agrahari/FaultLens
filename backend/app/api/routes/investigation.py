@@ -14,7 +14,12 @@ from app.schemas.ai_investigation import (
 )
 
 from app.services.investigation_service import investigate_incident
+from app.services.ai_investigation_service import prepare_ai_investigation
+
 from app.ai.graph.workflow import run_investigation
+from app.ai.tools.investigation_tool_loop import (
+    create_investigation_tool_loop,
+)
 
 
 router = APIRouter(
@@ -23,7 +28,6 @@ router = APIRouter(
 )
 
 
-# Existing rule-based investigation endpoint.
 @router.get(
     "/{incident_id}/investigation",
     response_model=IncidentInvestigationResponse,
@@ -35,7 +39,6 @@ def run_incident_investigation(
     return investigate_incident(db, incident_id)
 
 
-# LangGraph-powered AI investigation endpoint.
 @router.post(
     "/{incident_id}/ai-investigation",
     response_model=AIInvestigationResponse,
@@ -44,9 +47,28 @@ async def run_ai_incident_investigation(
     incident_id: UUID,
     db: Session = Depends(get_db),
 ):
+    # Build the deterministic investigation report and prompts.
+    investigation_report = investigate_incident(
+        db=db,
+        incident_id=incident_id,
+    )
+
+    prompts = prepare_ai_investigation(
+        db=db,
+        incident_id=incident_id,
+        investigation_report=investigation_report,
+    )
+
+    # Create the provider-neutral tool-calling loop.
+    tool_loop = await create_investigation_tool_loop()
+
+    # Run the complete investigation graph.
     graph_result = await run_investigation(
         db=db,
         incident_id=incident_id,
+        tool_loop=tool_loop,
+        tool_system_prompt=prompts["system_prompt"],
+        tool_user_prompt=prompts["user_prompt"],
     )
 
     ai_result = graph_result.get("ai_investigation_result")
@@ -60,7 +82,6 @@ async def run_ai_incident_investigation(
     return ai_result
 
 
-# Retrieve saved AI investigation history.
 @router.get(
     "/{incident_id}/ai-investigations",
     response_model=AIInvestigationHistoryResponse,
