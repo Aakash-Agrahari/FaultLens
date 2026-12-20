@@ -4,7 +4,8 @@ import pytest
 
 from app.ai.providers.base import GenerationResult, ToolCall
 from app.ai.tools.tool_calling_loop import ToolCallingLoop
-
+from app.ai.tools.tool_executor import ToolExecutor
+from app.ai.tools.tool_registry import ToolRegistry
 
 @pytest.fixture
 def anyio_backend():
@@ -694,3 +695,40 @@ async def test_resume_rejects_result_that_is_not_awaiting_approval():
             previous_result=completed,
             approval_decisions={},
         )
+
+
+def test_unknown_tool_does_not_require_approval():
+    registry = ToolRegistry()
+    executor = ToolExecutor(registry)
+
+    loop = ToolCallingLoop(
+        registry=registry,
+        executor=executor,
+        generate=None,
+    )
+
+    tool_call = ToolCall(
+        id="call_unknown_1",
+        name="unknown_tool",
+        arguments={},
+    )
+
+    assert loop._requires_approval([tool_call]) == []
+    assert loop._is_approval_required(tool_call) is False
+
+@pytest.mark.anyio
+async def test_unknown_tool_is_rejected_by_executor():
+    registry = ToolRegistry()
+    executor = ToolExecutor(registry)
+
+    tool_call = ToolCall(
+        id="call_unknown_2",
+        name="unknown_tool",
+        arguments={},
+    )
+
+    result = await executor.execute(tool_call)
+
+    assert result.success is False
+    assert result.tool_call_id == "call_unknown_2"
+    assert "not registered" in result.error
