@@ -7,9 +7,11 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.ai.tools.tool_registry import ToolRegistry
+from app.schemas.incident import IncidentUpdate
 from app.services.incident_service import (
     get_incident_by_id,
     search_historical_incidents,
+    update_incident,
 )
 from app.services.log_service import (
     get_incident_logs,
@@ -21,19 +23,24 @@ from app.services.investigation_service import investigate_incident
 MAX_LOG_LIMIT = 200
 MAX_HISTORICAL_LIMIT = 20
 
+ALLOWED_INCIDENT_STATUSES = {
+    "open",
+    "investigating",
+    "resolved",
+    "closed",
+}
+
 
 @contextmanager
 def _tool_db_session(
     db: Session | None,
     session_factory: Callable[[], Session] | None,
 ) -> Iterator[Session]:
-    """Use a separate database session for each tool execution."""
     if session_factory is not None:
         with session_factory() as tool_db:
             yield tool_db
         return
 
-    # Backward compatibility for existing tests and callers.
     if db is not None:
         yield db
         return
@@ -93,7 +100,6 @@ def register_investigation_tools(
     db: Session | None = None,
     session_factory: Callable[[], Session] | None = None,
 ) -> ToolRegistry:
-    """Register read-only incident investigation tools."""
 
     def get_incident_details(
         incident_id: str,
@@ -159,6 +165,7 @@ def register_investigation_tools(
         exclude_incident_id: str | None = None,
         limit: int = 5,
     ) -> dict[str, Any]:
+
         if not isinstance(query, str) or not query.strip():
             raise ValueError(
                 "Search query must be a non-empty string."
@@ -221,6 +228,61 @@ def register_investigation_tools(
                 },
                 "total_returned": len(serialized_incidents),
                 "incidents": serialized_incidents,
+            }
+
+    def update_incident_status_tool(
+        incident_id: str,
+        status: str,
+    ) -> dict[str, Any]:
+        parsed_id = _parse_incident_id(incident_id)
+
+        if not isinstance(status, str):
+            raise ValueError("Status must be a string.")
+
+        if status not in ALLOWED_INCIDENT_STATUSES:
+            raise ValueError(
+                "Invalid status. Allowed values: "
+                f"{', '.join(sorted(ALLOWED_INCIDENT_STATUSES))}."
+            )
+
+        with _tool_db_session(db, session_factory) as tool_db:
+            incident = get_incident_by_id(
+                tool_db,
+                parsed_id,
+            )
+
+            if incident is None:
+                raise ValueError("Incident not found.")
+
+            previous_status = incident.status
+
+            if previous_status == status:
+                return {
+                    "success": True,
+                    "incident_id": str(parsed_id),
+                    "previous_status": previous_status,
+                    "new_status": status,
+                    "message": (
+                        f"Incident is already in '{status}' status."
+                    ),
+                }
+
+            updated_incident = update_incident(
+                db=tool_db,
+                incident=incident,
+                incident_data=IncidentUpdate(status=status),
+            )
+
+            return {
+                "success": True,
+                "incident_id": str(parsed_id),
+                "previous_status": previous_status,
+                "new_status": updated_incident.status,
+                "message": (
+                    f"Incident status updated from "
+                    f"{previous_status} to "
+                    f"{updated_incident.status}."
+                ),
             }
 
     registry.register(
@@ -368,6 +430,43 @@ def register_investigation_tools(
         function=search_historical_incidents_tool,
         read_only=True,
         requires_approval=False,
+        timeout_seconds=10.0,
+    )
+
+    registry.register(
+        name="update_incident_status",
+        description=(
+            "Update the status of an existing incident. "
+            "This operation changes database state and requires "
+            "user approval."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "incident_id": {
+                    "type": "string",
+                    "description": "UUID of the incident.",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "investigating",
+                        "resolved",
+                        "closed",
+                    ],
+                    "description": "New incident status.",
+                },
+            },
+            "required": [
+                "incident_id",
+                "status",
+            ],
+            "additionalProperties": False,
+        },
+        function=update_incident_status_tool,
+        read_only=False,
+        requires_approval=True,
         timeout_seconds=10.0,
     )
 
