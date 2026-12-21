@@ -35,13 +35,26 @@ def create_fake_ai_result(incident_id):
         }
     }
 
+def prepare_fake_incident(fake_db):
+    from datetime import datetime, timezone
+
+    fake_db.incident.description = "Test incident description"
+    fake_db.incident.severity = "high"
+    fake_db.incident.status = "open"
+    fake_db.incident.created_at = datetime.now(timezone.utc)
 
 def test_ai_investigation_endpoint_returns_success(
-    client,
-    monkeypatch
+    client, fake_db, monkeypatch
 ):
     incident_id = uuid4()
+    prepare_fake_incident(fake_db)
     fake_result = create_fake_ai_result(incident_id)
+
+    monkeypatch.setattr(
+        investigation_routes,
+        "investigate_incident",
+        lambda db, incident_id: {}
+    )
 
     async def fake_run_investigation(db, incident_id):
         return {
@@ -67,10 +80,17 @@ def test_ai_investigation_endpoint_returns_success(
 
 
 def test_ai_investigation_endpoint_handles_missing_result(
-    client,
-    monkeypatch
+    client, monkeypatch
 ):
     incident_id = uuid4()
+    prepare_fake_incident(fake_db)
+
+    # Prevent the deterministic investigation from querying the fake DB.
+    monkeypatch.setattr(
+        investigation_routes,
+        "investigate_incident",
+        lambda db, incident_id: {}
+    )
 
     async def fake_run_investigation(db, incident_id):
         return {
@@ -97,9 +117,7 @@ def test_ai_investigation_endpoint_handles_missing_result(
     )
 
 
-def test_investigation_history_endpoint(
-    client
-):
+def test_investigation_history_endpoint(client):
     incident_id = uuid4()
 
     response = client.get(
@@ -116,11 +134,9 @@ def test_investigation_history_endpoint(
 
 
 def test_investigation_history_returns_404_for_missing_incident(
-    client,
-    fake_db
+    client, fake_db
 ):
     incident_id = uuid4()
-
     fake_db.incident = None
 
     response = client.get(
