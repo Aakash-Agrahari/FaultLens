@@ -230,6 +230,7 @@ def register_investigation_tools(
                 "incidents": serialized_incidents,
             }
 
+    
     def update_incident_status_tool(
         incident_id: str,
         status: str,
@@ -246,44 +247,68 @@ def register_investigation_tools(
             )
 
         with _tool_db_session(db, session_factory) as tool_db:
-            incident = get_incident_by_id(
-                tool_db,
-                parsed_id,
-            )
+            incident = get_incident_by_id(tool_db, parsed_id)
 
             if incident is None:
                 raise ValueError("Incident not found.")
 
             previous_status = incident.status
 
-            if previous_status == status:
+            if previous_status != status:
+                update_incident(
+                    db=tool_db,
+                    incident=incident,
+                    incident_data=IncidentUpdate(status=status),
+                )
+
+            # Force a fresh database read instead of relying on
+            # SQLAlchemy's existing identity-map object.
+            tool_db.expire_all()
+            verified_incident = get_incident_by_id(
+                tool_db,
+                parsed_id,
+            )
+
+            if verified_incident is None:
                 return {
                     "success": True,
                     "incident_id": str(parsed_id),
                     "previous_status": previous_status,
                     "new_status": status,
-                    "message": (
-                        f"Incident is already in '{status}' status."
-                    ),
+                    "verification": {
+                        "verified": False,
+                        "expected_status": status,
+                        "actual_status": None,
+                        "message": "Incident could not be retrieved after remediation.",
+                    },
                 }
 
-            updated_incident = update_incident(
-                db=tool_db,
-                incident=incident,
-                incident_data=IncidentUpdate(status=status),
-            )
+            actual_status = verified_incident.status
+            verified = actual_status == status
 
             return {
                 "success": True,
                 "incident_id": str(parsed_id),
                 "previous_status": previous_status,
-                "new_status": updated_incident.status,
+                "new_status": actual_status,
+                "verification": {
+                    "verified": verified,
+                    "expected_status": status,
+                    "actual_status": actual_status,
+                    "message": (
+                        "Remediation verified successfully."
+                        if verified
+                        else "Remediation verification failed. "
+                        "The actual status does not match the requested status."
+                    ),
+                },
                 "message": (
-                    f"Incident status updated from "
-                    f"{previous_status} to "
-                    f"{updated_incident.status}."
+                    f"Incident status is now '{actual_status}'."
+                    if verified
+                    else "Incident status update could not be verified."
                 ),
             }
+
 
     registry.register(
         name="get_incident_details",
