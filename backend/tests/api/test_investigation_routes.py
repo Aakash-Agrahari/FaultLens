@@ -35,20 +35,12 @@ def create_fake_ai_result(incident_id):
         }
     }
 
-def prepare_fake_incident(fake_db):
-    from datetime import datetime, timezone
 
-    fake_db.incident.description = "Test incident description"
-    fake_db.incident.severity = "high"
-    fake_db.incident.status = "open"
-    fake_db.incident.created_at = datetime.now(timezone.utc)
-
-def test_ai_investigation_endpoint_returns_success(
-    client, fake_db, monkeypatch
-):
-    incident_id = uuid4()
-    prepare_fake_incident(fake_db)
-    fake_result = create_fake_ai_result(incident_id)
+def mock_ai_endpoint_dependencies(monkeypatch, fake_result):
+    """
+    Mock external dependencies used by the AI investigation endpoint.
+    No database investigation, model discovery, or LLM API calls.
+    """
 
     monkeypatch.setattr(
         investigation_routes,
@@ -56,9 +48,27 @@ def test_ai_investigation_endpoint_returns_success(
         lambda db, incident_id: {}
     )
 
-    async def fake_run_investigation(db, incident_id):
+    monkeypatch.setattr(
+        investigation_routes,
+        "prepare_ai_investigation",
+        lambda db, incident_id, investigation_report=None: {
+            "system_prompt": "Test system prompt",
+            "user_prompt": "Test user prompt"
+        }
+    )
+
+    async def fake_create_tool_loop():
+        return object()
+
+    monkeypatch.setattr(
+        investigation_routes,
+        "create_investigation_tool_loop",
+        fake_create_tool_loop
+    )
+
+    async def fake_run_investigation(**kwargs):
         return {
-            "incident_id": incident_id,
+            "incident_id": kwargs["incident_id"],
             "status": "completed",
             "investigation_report": {},
             "ai_investigation_result": fake_result,
@@ -71,40 +81,41 @@ def test_ai_investigation_endpoint_returns_success(
         fake_run_investigation
     )
 
+
+def test_ai_investigation_endpoint_returns_success(
+    client, monkeypatch
+):
+    incident_id = uuid4()
+    fake_result = create_fake_ai_result(incident_id)
+
+    mock_ai_endpoint_dependencies(
+        monkeypatch,
+        fake_result
+    )
+
     response = client.post(
         f"/api/v1/incidents/{incident_id}/ai-investigation"
     )
 
     assert response.status_code == 200
-    assert response.json()["status"] == "completed"
+
+    data = response.json()
+
+    assert data["incident_id"] == str(incident_id)
+    assert data["status"] == "completed"
+    assert data["analysis"]["likely_root_cause"] == (
+        "Database connection timeout"
+    )
 
 
 def test_ai_investigation_endpoint_handles_missing_result(
     client, monkeypatch
 ):
     incident_id = uuid4()
-    prepare_fake_incident(fake_db)
 
-    # Prevent the deterministic investigation from querying the fake DB.
-    monkeypatch.setattr(
-        investigation_routes,
-        "investigate_incident",
-        lambda db, incident_id: {}
-    )
-
-    async def fake_run_investigation(db, incident_id):
-        return {
-            "incident_id": incident_id,
-            "status": "completed",
-            "investigation_report": {},
-            "ai_investigation_result": None,
-            "result": {}
-        }
-
-    monkeypatch.setattr(
-        investigation_routes,
-        "run_investigation",
-        fake_run_investigation
+    mock_ai_endpoint_dependencies(
+        monkeypatch,
+        None
     )
 
     response = client.post(
@@ -112,6 +123,7 @@ def test_ai_investigation_endpoint_handles_missing_result(
     )
 
     assert response.status_code == 500
+
     assert response.json()["detail"] == (
         "AI investigation did not produce a result."
     )
@@ -137,6 +149,7 @@ def test_investigation_history_returns_404_for_missing_incident(
     client, fake_db
 ):
     incident_id = uuid4()
+
     fake_db.incident = None
 
     response = client.get(
@@ -144,4 +157,5 @@ def test_investigation_history_returns_404_for_missing_incident(
     )
 
     assert response.status_code == 404
+
     assert response.json()["detail"] == "Incident not found"
