@@ -34,18 +34,23 @@ def test_registers_all_investigation_tools(registry):
         "get_log_analysis",
         "get_rule_based_investigation",
         "search_historical_incidents",
+        "update_incident_status",
     }
 
     assert set(registry.get_tool_names()) == expected_tools
-    assert registry.count() == 5
+    assert registry.count() == 6
 
 
-def test_all_investigation_tools_are_read_only(registry):
+def test_all_investigation_tools_have_correct_permissions(registry):
     for name in registry.get_tool_names():
         tool = registry.get_tool(name)
 
-        assert tool.read_only is True
-        assert tool.requires_approval is False
+        if name == "update_incident_status":
+            assert tool.read_only is False
+            assert tool.requires_approval is True
+        else:
+            assert tool.read_only is True
+            assert tool.requires_approval is False
 
 
 def test_incident_details_returns_serializable_data(
@@ -67,7 +72,6 @@ def test_incident_details_returns_serializable_data(
     )
 
     function = get_function(registry, "get_incident_details")
-
     result = function(str(incident_id))
 
     assert result["id"] == str(incident_id)
@@ -117,7 +121,6 @@ def test_incident_logs_returns_limited_entries(
     )
 
     function = get_function(registry, "get_incident_logs")
-
     result = function(str(incident_id), limit=2)
 
     assert result["incident_id"] == str(incident_id)
@@ -143,7 +146,6 @@ def test_incident_logs_returns_all_entries_when_within_limit(
     )
 
     function = get_function(registry, "get_incident_logs")
-
     result = function(str(uuid4()), limit=10)
 
     assert result["returned_entries"] == 2
@@ -180,7 +182,6 @@ def test_log_analysis_returns_serializable_result(
     )
 
     function = get_function(registry, "get_log_analysis")
-
     result = function(str(uuid4()))
 
     assert result == expected
@@ -288,12 +289,8 @@ def test_historical_search_returns_serializable_results(
 
     assert result["query"] == "database"
     assert result["total_returned"] == 1
-
     assert result["incidents"][0]["id"] == str(incident_id)
-    assert result["incidents"][0]["created_at"] == (
-        created_at.isoformat()
-    )
-
+    assert result["incidents"][0]["created_at"] == created_at.isoformat()
     assert captured["query"] == "database"
     assert captured["severity"] == "high"
     assert captured["status"] == "resolved"
@@ -362,10 +359,7 @@ def test_historical_search_rejects_invalid_limit(
     )
 
     with pytest.raises(ValueError):
-        function(
-            query="database",
-            limit=limit,
-        )
+        function(query="database", limit=limit)
 
 
 def test_historical_search_rejects_invalid_excluded_incident_id(
@@ -384,9 +378,104 @@ def test_historical_search_rejects_invalid_excluded_incident_id(
 
 
 def test_historical_search_is_read_only(registry):
-    tool = registry.get_tool(
-        "search_historical_incidents"
-    )
+    tool = registry.get_tool("search_historical_incidents")
 
     assert tool.read_only is True
     assert tool.requires_approval is False
+
+
+def test_update_incident_status_requires_approval(registry):
+    tool = registry.get_tool("update_incident_status")
+
+    assert tool.read_only is False
+    assert tool.requires_approval is True
+
+
+def test_update_incident_status_updates_existing_incident(
+    registry,
+    monkeypatch,
+):
+    incident_id = uuid4()
+    incident = MagicMock()
+    incident.status = "investigating"
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_by_id",
+        lambda db, parsed_id: incident,
+    )
+
+    def fake_update(db, incident, incident_data):
+        incident.status = incident_data.status
+        return incident
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "update_incident",
+        fake_update,
+    )
+
+    function = get_function(registry, "update_incident_status")
+    result = function(str(incident_id), "resolved")
+
+    assert result["success"] is True
+    assert result["incident_id"] == str(incident_id)
+    assert result["previous_status"] == "investigating"
+    assert result["new_status"] == "resolved"
+
+
+def test_update_incident_status_rejects_invalid_status(registry):
+    function = get_function(registry, "update_incident_status")
+
+    with pytest.raises(ValueError, match="Invalid status"):
+        function(str(uuid4()), "invalid")
+
+
+def test_update_incident_status_rejects_missing_incident(
+    registry,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_by_id",
+        lambda db, parsed_id: None,
+    )
+
+    function = get_function(registry, "update_incident_status")
+
+    with pytest.raises(ValueError, match="Incident not found"):
+        function(str(uuid4()), "resolved")
+
+
+def test_update_incident_status_handles_unchanged_status(
+    registry,
+    monkeypatch,
+):
+    incident = MagicMock()
+    incident.status = "resolved"
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "get_incident_by_id",
+        lambda db, parsed_id: incident,
+    )
+
+    update_called = False
+
+    def fake_update(*args, **kwargs):
+        nonlocal update_called
+        update_called = True
+
+    monkeypatch.setattr(
+        investigation_tools,
+        "update_incident",
+        fake_update,
+    )
+
+    function = get_function(registry, "update_incident_status")
+    result = function(str(uuid4()), "resolved")
+
+    assert result["success"] is True
+    assert result["previous_status"] == "resolved"
+    assert result["new_status"] == "resolved"
+    assert update_called is False
