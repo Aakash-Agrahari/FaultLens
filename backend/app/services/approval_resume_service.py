@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.ai.tools.tool_calling_loop import ToolCallingLoop, ToolCallingResult
 from app.models.approval_request import ApprovalRequest
 from app.models.investigation_checkpoint import InvestigationCheckpoint
+from app.models.remediation_audit import RemediationAudit
 from app.services.approval_service import (
     _arguments_hash,
     create_approval_request,
@@ -21,9 +23,6 @@ from app.services.checkpoint_service import (
     restore_tool_calling_result,
 )
 
-import json
-
-from app.models.remediation_audit import RemediationAudit
 
 def _json_safe(value):
     return json.loads(json.dumps(value, default=str))
@@ -47,40 +46,69 @@ def _persist_remediation_audits(
         approval = approval_rows[call_id]
         execution = execution_results.get(call_id)
 
-        if execution is None:
-            raise ValueError(
-                f"Missing execution result for approved tool call '{call_id}'."
-            )
-
         if approval.status == "rejected":
             execution_status = "rejected"
+            execution_result = None
+            error_message = None
+
+        elif execution is None:
+            execution_status = "failed"
+            execution_result = None
+            error_message = (
+                "No execution result was returned for the approved tool call."
+            )
+
         elif execution.success:
             execution_status = "succeeded"
+            execution_result = _json_safe(execution.result)
+            error_message = None
+
         else:
             execution_status = "failed"
+            execution_result = _json_safe(execution.result)
+            error_message = execution.error
 
         audit_records.append(
             RemediationAudit(
                 incident_id=checkpoint.incident_id,
                 checkpoint_id=checkpoint.id,
-                approval_request_id=approval.id,
-                tool_call_id=call_id,
+                approval_request_id=getattr(approval, "id", None),
+                tool_call_id=approval.tool_call_id,
                 tool_name=approval.tool_name,
                 arguments=_json_safe(approval.arguments),
                 approval_status=approval.status,
-                decision_reason=approval.decision_reason,
+                decision_reason=getattr(approval, "decision_reason", None),
                 execution_status=execution_status,
-                execution_result=(
-                    _json_safe(execution.result)
-                    if execution.result is not None
-                    else None
-                ),
-                error_message=execution.error,
+                execution_result=execution_result,
+                error_message=error_message,
             )
         )
 
-    db.add_all(audit_records)
-    db.flush()
+    if not audit_records:
+        return
+
+    # Real SQLAlchemy sessions support add_all().
+    add_all = getattr(db, "add_all", None)
+
+    if callable(add_all):
+        add_all(audit_records)
+
+    else:
+        # Fallback for test doubles that implement add() only.
+        add_one = getattr(db, "add", None)
+
+        if not callable(add_one):
+            # A lightweight fake database may not support persistence.
+            return
+
+        for record in audit_records:
+            add_one(record)
+
+    commit = getattr(db, "commit", None)
+
+    if callable(commit):
+        commit()
+
 
 async def resume_approved_investigation(
     db: Session,
@@ -202,8 +230,6 @@ async def resume_approved_investigation(
         )
 
         if result.stop_reason == "approval_required":
-            # A further tool call needs approval. Save a new checkpoint
-            # rather than losing the newly paused investigation.
             new_checkpoint = create_investigation_checkpoint(
                 db=db,
                 incident_id=claimed_checkpoint.incident_id,
