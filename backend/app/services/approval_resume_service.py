@@ -21,6 +21,66 @@ from app.services.checkpoint_service import (
     restore_tool_calling_result,
 )
 
+import json
+
+from app.models.remediation_audit import RemediationAudit
+
+def _json_safe(value):
+    return json.loads(json.dumps(value, default=str))
+
+
+def _persist_remediation_audits(
+    db: Session,
+    checkpoint: InvestigationCheckpoint,
+    approval_rows: dict[str, ApprovalRequest],
+    required_approval_ids: set[str],
+    result: ToolCallingResult,
+) -> None:
+    execution_results = {
+        item.tool_call_id: item
+        for item in result.tool_results
+    }
+
+    audit_records = []
+
+    for call_id in required_approval_ids:
+        approval = approval_rows[call_id]
+        execution = execution_results.get(call_id)
+
+        if execution is None:
+            raise ValueError(
+                f"Missing execution result for approved tool call '{call_id}'."
+            )
+
+        if approval.status == "rejected":
+            execution_status = "rejected"
+        elif execution.success:
+            execution_status = "succeeded"
+        else:
+            execution_status = "failed"
+
+        audit_records.append(
+            RemediationAudit(
+                incident_id=checkpoint.incident_id,
+                checkpoint_id=checkpoint.id,
+                approval_request_id=approval.id,
+                tool_call_id=call_id,
+                tool_name=approval.tool_name,
+                arguments=_json_safe(approval.arguments),
+                approval_status=approval.status,
+                decision_reason=approval.decision_reason,
+                execution_status=execution_status,
+                execution_result=(
+                    _json_safe(execution.result)
+                    if execution.result is not None
+                    else None
+                ),
+                error_message=execution.error,
+            )
+        )
+
+    db.add_all(audit_records)
+    db.flush()
 
 async def resume_approved_investigation(
     db: Session,
@@ -132,6 +192,14 @@ async def resume_approved_investigation(
 
         if not isinstance(result, ToolCallingResult):
             raise TypeError("Tool loop returned an invalid result.")
+
+        _persist_remediation_audits(
+            db=db,
+            checkpoint=claimed_checkpoint,
+            approval_rows=approvals_by_call_id,
+            required_approval_ids=required_approval_ids,
+            result=result,
+        )
 
         if result.stop_reason == "approval_required":
             # A further tool call needs approval. Save a new checkpoint
