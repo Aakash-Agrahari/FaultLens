@@ -68,4 +68,6 @@ class AIInvestigationResponse(BaseModel):
     status: str
     analysis: RootCauseAnalysis
     generation: AIGenerationMetadata
-    model_discovery: ModelDiscoveryMetadata                
+    model_discovery: ModelDiscoveryMetadata
+    workflow_status: str | None = None
+    workflow_result: dict | None = None             
