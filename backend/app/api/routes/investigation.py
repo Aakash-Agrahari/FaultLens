@@ -69,6 +69,7 @@ async def run_ai_incident_investigation(
         tool_loop=tool_loop,
         tool_system_prompt=prompts["system_prompt"],
         tool_user_prompt=prompts["user_prompt"],
+        investigation_report=investigation_report,
     )
 
     ai_result = graph_result.get("ai_investigation_result")
@@ -79,7 +80,11 @@ async def run_ai_incident_investigation(
             detail="AI investigation did not produce a result.",
         )
 
-    return ai_result
+    return {
+        **ai_result,
+        "workflow_status": graph_result.get("status"),
+        "workflow_result": graph_result.get("result"),
+    }
 
 
 @router.get(
