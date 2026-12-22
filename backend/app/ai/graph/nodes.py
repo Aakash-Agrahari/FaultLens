@@ -61,20 +61,24 @@ def create_rule_based_analysis_node(
     db,
     investigation_runner=investigate_incident,
 ):
-    """Create the deterministic investigation node."""
+    def rule_based_analysis_node(state: InvestigationState):
+        existing_report = state.get("investigation_report")
 
-    def rule_based_analysis_node(state: InvestigationState) -> dict:
+        if existing_report is not None:
+            return {"investigation_report": existing_report}
+
         incident_id = state.get("incident_id")
 
         if not isinstance(incident_id, UUID):
-            raise ValueError("A valid incident_id is required")
+            raise ValueError("Invalid incident ID.")
 
-        report = investigation_runner(db, incident_id)
+        report = investigation_runner(
+            db=db,
+            incident_id=incident_id,
+        )
 
         if not isinstance(report, dict):
-            raise ValueError(
-                "Investigation runner must return a dictionary"
-            )
+            raise ValueError("Investigation report must be a dictionary.")
 
         return {"investigation_report": report}
 
