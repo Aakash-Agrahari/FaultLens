@@ -74,6 +74,7 @@ async def run_investigation(
     tool_user_prompt: str | None = None,
     investigation_runner=investigate_incident,
     ai_runner=run_ai_investigation,
+    investigation_report: dict | None = None,
 ):
     graph = build_investigation_graph(
         db=db,
@@ -85,6 +86,9 @@ async def run_investigation(
     initial_state = {
         "incident_id": incident_id,
     }
+
+    if investigation_report is not None:
+        initial_state["investigation_report"] = investigation_report
 
     if tool_loop is not None:
         if (
