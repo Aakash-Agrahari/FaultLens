@@ -72,10 +72,7 @@ def create_rule_based_analysis_node(
         if not isinstance(incident_id, UUID):
             raise ValueError("Invalid incident ID.")
 
-        report = investigation_runner(
-            db=db,
-            incident_id=incident_id,
-        )
+        report = investigation_runner(db, incident_id)
 
         if not isinstance(report, dict):
             raise ValueError("Investigation report must be a dictionary.")
