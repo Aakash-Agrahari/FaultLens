@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass, replace
 from typing import Callable
 
@@ -5,6 +6,8 @@ from app.ai.providers.base import (
     AuthenticationError,
     GenerationRequest,
     GenerationResult,
+    RateLimitError,
+    TemporaryProviderError,
 )
 
 from app.ai.router.model_selector import ModelSelector
@@ -41,9 +44,37 @@ class FallbackExecutionError(Exception):
 
 class FallbackExecutor:
 
-    def __init__(self, selector: ModelSelector):
+    def __init__(
+        self,
+        selector: ModelSelector,
+        retry_attempts: int = 2,
+        base_delay_seconds: float = 1.0,
+        max_delay_seconds: float = 8.0,
+    ):
+        if (
+            isinstance(retry_attempts, bool)
+            or not isinstance(retry_attempts, int)
+            or retry_attempts < 0
+        ):
+            raise ValueError(
+                "retry_attempts must be a non-negative integer."
+            )
+
+        if (
+            base_delay_seconds <= 0
+            or max_delay_seconds <= 0
+            or base_delay_seconds > max_delay_seconds
+        ):
+            raise ValueError(
+                "Retry delays must be positive and base delay "
+                "cannot exceed maximum delay."
+            )
+
         self.selector = selector
         self.executor = model_executor
+        self.retry_attempts = retry_attempts
+        self.base_delay_seconds = base_delay_seconds
+        self.max_delay_seconds = max_delay_seconds
 
     @staticmethod
     def _resolve_requirements(
@@ -72,6 +103,72 @@ class FallbackExecutor:
         return replace(
             requirements,
             require_verified_capabilities=verified_capabilities,
+        )
+
+    def _get_retry_delay(
+        self,
+        error: Exception,
+        retry_index: int,
+    ) -> float | None:
+        """Calculate a bounded retry delay."""
+
+        if isinstance(error, RateLimitError):
+            retry_after = error.retry_after_seconds
+
+            if retry_after is not None:
+                if retry_after < 0:
+                    return None
+
+                if retry_after > self.max_delay_seconds:
+                    return None
+
+                return retry_after
+
+        delay = (
+            self.base_delay_seconds * (2 ** retry_index)
+        )
+
+        if delay > self.max_delay_seconds:
+            return None
+
+        return delay
+
+    async def _generate_with_retries(
+        self,
+        provider_name: str,
+        model_id: str,
+        request: GenerationRequest,
+    ) -> GenerationResult:
+        """Retry transient provider failures with bounded backoff."""
+
+        for retry_index in range(self.retry_attempts + 1):
+            try:
+                return await self.executor.generate(
+                    provider_name=provider_name,
+                    model_id=model_id,
+                    request=request,
+                )
+
+            except (
+                RateLimitError,
+                TemporaryProviderError,
+            ) as exc:
+
+                if retry_index >= self.retry_attempts:
+                    raise
+
+                delay = self._get_retry_delay(
+                    error=exc,
+                    retry_index=retry_index,
+                )
+
+                if delay is None:
+                    raise
+
+                await asyncio.sleep(delay)
+
+        raise RuntimeError(
+            "Provider retry loop exited unexpectedly."
         )
 
     async def generate(
@@ -122,8 +219,7 @@ class FallbackExecutor:
                 continue
 
             try:
-
-                result = await self.executor.generate(
+                result = await self._generate_with_retries(
                     provider_name=provider,
                     model_id=model_id,
                     request=request,
