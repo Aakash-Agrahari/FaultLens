@@ -121,7 +121,6 @@ class ToolCallingLoop:
                     tool_call.name
                 )
             except KeyError:
-                # Unknown tools are rejected by ToolExecutor.
                 continue
 
             if (
@@ -192,7 +191,6 @@ class ToolCallingLoop:
                 tool_call.name
             )
         except KeyError:
-            # Unknown tools cannot be approved or executed.
             return False
 
         return (
@@ -226,43 +224,75 @@ class ToolCallingLoop:
         pending_calls = []
 
         for tool_call in tool_calls:
+            try:
+                if self._is_approval_required(tool_call):
+                    if tool_call.id not in approval_decisions:
+                        pending_calls.append(tool_call)
+                        continue
 
-            if self._is_approval_required(tool_call):
+                    approved = approval_decisions[tool_call.id]
 
-                if tool_call.id not in approval_decisions:
-                    pending_calls.append(tool_call)
-                    continue
+                    if not isinstance(approved, bool):
+                        pending_calls.append(tool_call)
+                        continue
 
-                approved = approval_decisions[tool_call.id]
-
-                if not isinstance(approved, bool):
-                    pending_calls.append(tool_call)
-                    continue
-
-                if not approved:
-                    execution_results.append(
-                        ToolExecutionResult(
-                            tool_call_id=tool_call.id,
-                            tool_name=tool_call.name,
-                            success=False,
-                            error="Tool execution was rejected by the user.",
+                    if not approved:
+                        execution_results.append(
+                            ToolExecutionResult(
+                                tool_call_id=tool_call.id,
+                                tool_name=tool_call.name,
+                                success=False,
+                                error=(
+                                    "Tool execution was rejected "
+                                    "by the user."
+                                ),
+                            )
                         )
+                        continue
+
+                    execution_result = await self.executor.execute(
+                        tool_call,
+                        approved=True,
                     )
-                    continue
+                else:
+                    execution_result = await self.executor.execute(
+                        tool_call,
+                    )
 
-                execution_result = await self.executor.execute(
-                    tool_call,
-                    approved=True,
-                )
-
-            else:
-                execution_result = await self.executor.execute(
-                    tool_call,
+            except Exception as exc:
+                execution_result = ToolExecutionResult(
+                    tool_call_id=tool_call.id,
+                    tool_name=tool_call.name,
+                    success=False,
+                    error=(
+                        "Unexpected tool executor error: "
+                        f"{type(exc).__name__}: {exc}"
+                    ),
                 )
 
             execution_results.append(execution_result)
 
         return execution_results, pending_calls
+
+    @staticmethod
+    def _get_unexpected_execution_error(
+        tool_results: list[ToolExecutionResult],
+    ) -> str | None:
+        """Return unexpected executor exceptions, if any."""
+
+        errors = [
+            result.error
+            for result in tool_results
+            if result.error
+            and result.error.startswith(
+                "Unexpected tool executor error:"
+            )
+        ]
+
+        if not errors:
+            return None
+
+        return "; ".join(errors)
 
     async def _continue_generation(
         self,
@@ -276,7 +306,6 @@ class ToolCallingLoop:
         """Continue generation using existing conversation history."""
 
         while True:
-
             request = GenerationRequest(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
@@ -302,9 +331,7 @@ class ToolCallingLoop:
 
             provider_context = response.provider_context
 
-            # The model has completed its investigation.
             if not response.tool_calls:
-
                 messages.append(
                     {
                         "role": "assistant",
@@ -326,7 +353,6 @@ class ToolCallingLoop:
             )
 
             if validation_error:
-
                 return ToolCallingResult(
                     response=response,
                     iterations=iterations,
@@ -338,7 +364,6 @@ class ToolCallingLoop:
                 )
 
             if iterations >= self.max_iterations:
-
                 return ToolCallingResult(
                     response=response,
                     iterations=iterations,
@@ -352,10 +377,7 @@ class ToolCallingLoop:
                 response.tool_calls
             )
 
-            # Preserve the entire batch because the model expects
-            # one result for every tool call in its assistant message.
             if pending_ids:
-
                 messages.append(
                     self._build_assistant_tool_message(response)
                 )
@@ -390,8 +412,22 @@ class ToolCallingLoop:
                     )
                 )
 
-            if pending_calls:
+            execution_error = self._get_unexpected_execution_error(
+                tool_results
+            )
 
+            if execution_error:
+                return ToolCallingResult(
+                    response=response,
+                    iterations=iterations + 1,
+                    tool_results=tool_results,
+                    messages=messages,
+                    stop_reason="tool_execution_failed",
+                    provider_context=provider_context,
+                    error=execution_error,
+                )
+
+            if pending_calls:
                 return ToolCallingResult(
                     response=response,
                     iterations=iterations,
@@ -506,7 +542,6 @@ class ToolCallingLoop:
             )
 
         if still_pending:
-
             return ToolCallingResult(
                 response=previous_result.response,
                 iterations=previous_result.iterations,
@@ -520,11 +555,25 @@ class ToolCallingLoop:
                 provider_context=previous_result.provider_context,
             )
 
+        execution_error = self._get_unexpected_execution_error(
+            tool_results
+        )
+
+        if execution_error:
+            return ToolCallingResult(
+                response=previous_result.response,
+                iterations=previous_result.iterations + 1,
+                tool_results=tool_results,
+                messages=messages,
+                stop_reason="tool_execution_failed",
+                provider_context=previous_result.provider_context,
+                error=execution_error,
+            )
+
         # The original batch has now been resolved.
         next_iterations = previous_result.iterations + 1
 
         if next_iterations > self.max_iterations:
-
             return ToolCallingResult(
                 response=previous_result.response,
                 iterations=previous_result.iterations,
