@@ -239,6 +239,7 @@ def finalize_investigation(state: InvestigationState) -> dict:
     elif tool_stop_reason in {
         "invalid_tool_call",
         "tool_execution_failed",
+        "provider_error",
     }:
         status = "failed"
 
