@@ -287,7 +287,18 @@ class ToolCallingLoop:
                 provider_context=provider_context,
             )
 
-            response = await self.generate(request)
+            try:
+                response = await self.generate(request)
+            except Exception as exc:
+                return ToolCallingResult(
+                    response=None,
+                    iterations=iterations,
+                    tool_results=tool_results,
+                    messages=messages,
+                    stop_reason="provider_error",
+                    provider_context=provider_context,
+                    error=f"LLM provider generation failed: {exc}",
+                )
 
             provider_context = response.provider_context
 
