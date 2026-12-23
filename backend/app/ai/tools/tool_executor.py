@@ -34,6 +34,11 @@ class ToolExecutor:
     """
 
     def __init__(self, registry: ToolRegistry):
+        if not isinstance(registry, ToolRegistry):
+            raise TypeError(
+                "registry must be a ToolRegistry instance."
+            )
+
         self.registry = registry
 
     async def execute(
@@ -43,26 +48,46 @@ class ToolExecutor:
     ) -> ToolExecutionResult:
         """Validate and execute one requested tool."""
 
-        # 1. Validate the tool-call structure.
-        if not isinstance(tool_call.arguments, dict):
+        if not isinstance(approved, bool):
+            return self._failure(
+                tool_call,
+                "Approval flag must be a boolean.",
+            )
+
+        call_id = getattr(tool_call, "id", None)
+        tool_name = getattr(tool_call, "name", None)
+        arguments = getattr(tool_call, "arguments", None)
+
+        if not isinstance(call_id, str) or not call_id.strip():
+            return self._failure(
+                tool_call,
+                "Tool call ID must be a non-empty string.",
+            )
+
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return self._failure(
+                tool_call,
+                "Tool name must be a non-empty string.",
+            )
+
+        if not isinstance(arguments, dict):
             return self._failure(
                 tool_call,
                 "Tool arguments must be a dictionary.",
             )
 
-        # 2. Find the registered tool.
         try:
-            tool = self.registry.get_tool(tool_call.name)
+            tool = self.registry.get_tool(tool_name)
+
         except KeyError:
             return self._failure(
                 tool_call,
-                f"Tool '{tool_call.name}' is not registered.",
+                f"Tool '{tool_name}' is not registered.",
             )
 
-        # 3. Validate arguments using the registered JSON Schema.
         try:
             validator = Draft202012Validator(tool.parameters)
-            validator.validate(tool_call.arguments)
+            validator.validate(arguments)
 
         except ValidationError as exc:
             return self._failure(
@@ -76,18 +101,17 @@ class ToolExecutor:
                 f"Invalid schema registered for tool: {exc.message}",
             )
 
-        # 4. Validate arguments against the Python function signature.
         try:
             inspect.signature(tool.function).bind(
-                **tool_call.arguments
+                **arguments
             )
+
         except (TypeError, ValueError) as exc:
             return self._failure(
                 tool_call,
                 f"Invalid tool arguments: {exc}",
             )
 
-        # 5. Enforce approval requirements.
         requires_approval = (
             tool.requires_approval or not tool.read_only
         )
@@ -99,14 +123,11 @@ class ToolExecutor:
                 approval_required=True,
             )
 
-        # 6. Execute with timeout protection.
         try:
             timeout = tool.timeout_seconds
 
             if inspect.iscoroutinefunction(tool.function):
-                execution = tool.function(
-                    **tool_call.arguments
-                )
+                execution = tool.function(**arguments)
 
                 execution_result = await asyncio.wait_for(
                     execution,
@@ -117,12 +138,11 @@ class ToolExecutor:
                 execution_result = await asyncio.wait_for(
                     asyncio.to_thread(
                         tool.function,
-                        **tool_call.arguments,
+                        **arguments,
                     ),
                     timeout=timeout,
                 )
 
-                # Support synchronous functions that return awaitables.
                 if inspect.isawaitable(execution_result):
                     execution_result = await asyncio.wait_for(
                         execution_result,
@@ -130,8 +150,8 @@ class ToolExecutor:
                     )
 
             return ToolExecutionResult(
-                tool_call_id=tool_call.id,
-                tool_name=tool_call.name,
+                tool_call_id=call_id,
+                tool_name=tool_name,
                 success=True,
                 result=execution_result,
             )
@@ -139,26 +159,39 @@ class ToolExecutor:
         except asyncio.TimeoutError:
             return self._failure(
                 tool_call,
-                f"Tool execution exceeded the {tool.timeout_seconds}-second timeout.",
+                (
+                    "Tool execution exceeded the "
+                    f"{tool.timeout_seconds}-second timeout."
+                ),
             )
 
         except Exception as exc:
             return self._failure(
                 tool_call,
-                f"Tool execution failed: {type(exc).__name__}: {exc}",
+                (
+                    f"Tool execution failed: "
+                    f"{type(exc).__name__}: {exc}"
+                ),
             )
 
     @staticmethod
     def _failure(
-        tool_call: ToolCall,
+        tool_call: Any,
         error: str,
         approval_required: bool = False,
     ) -> ToolExecutionResult:
         """Create a consistent failed execution result."""
 
+        call_id = getattr(tool_call, "id", None)
+        tool_name = getattr(tool_call, "name", None)
+
         return ToolExecutionResult(
-            tool_call_id=tool_call.id,
-            tool_name=tool_call.name,
+            tool_call_id=(
+                call_id if isinstance(call_id, str) else "unknown"
+            ),
+            tool_name=(
+                tool_name if isinstance(tool_name, str) else "unknown"
+            ),
             success=False,
             error=error,
             approval_required=approval_required,
