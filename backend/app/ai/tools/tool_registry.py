@@ -1,6 +1,9 @@
+import math
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable
+
+from jsonschema import Draft202012Validator, SchemaError
 
 
 @dataclass
@@ -12,7 +15,6 @@ class RegisteredTool:
     parameters: dict[str, Any]
     function: Callable
 
-    # Execution safety metadata.
     read_only: bool = True
     requires_approval: bool = False
     timeout_seconds: float = 10.0
@@ -39,14 +41,21 @@ class ToolRegistry:
         requires_approval: bool = False,
         timeout_seconds: float = 10.0,
     ) -> None:
-        """Register a new tool."""
+        """Register a new tool after validating its configuration."""
 
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Tool name cannot be empty.")
 
+        name = name.strip()
+
         if name in self._tools:
             raise ValueError(
                 f"Tool '{name}' is already registered."
+            )
+
+        if not isinstance(description, str) or not description.strip():
+            raise ValueError(
+                "Tool description cannot be empty."
             )
 
         if not callable(function):
@@ -60,7 +69,9 @@ class ToolRegistry:
             )
 
         if not isinstance(read_only, bool):
-            raise ValueError("read_only must be a boolean.")
+            raise ValueError(
+                "read_only must be a boolean."
+            )
 
         if not isinstance(requires_approval, bool):
             raise ValueError(
@@ -70,19 +81,26 @@ class ToolRegistry:
         if (
             isinstance(timeout_seconds, bool)
             or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
             or timeout_seconds <= 0
         ):
             raise ValueError(
-                "timeout_seconds must be a positive number."
+                "timeout_seconds must be a finite positive number."
             )
 
-        if not isinstance(description, str):
-            raise ValueError("Tool description must be a string.")
+        parameters_copy = deepcopy(parameters)
+
+        try:
+            Draft202012Validator.check_schema(parameters_copy)
+        except SchemaError as exc:
+            raise ValueError(
+                f"Invalid JSON Schema for tool '{name}': {exc.message}"
+            ) from exc
 
         self._tools[name] = RegisteredTool(
             name=name,
-            description=description,
-            parameters=deepcopy(parameters),
+            description=description.strip(),
+            parameters=parameters_copy,
             function=function,
             read_only=read_only,
             requires_approval=requires_approval,
@@ -91,6 +109,9 @@ class ToolRegistry:
 
     def get_tool(self, name: str) -> RegisteredTool:
         """Retrieve a registered tool by name."""
+
+        if not isinstance(name, str) or not name.strip():
+            raise KeyError("Invalid tool name.")
 
         tool = self._tools.get(name)
 
@@ -126,7 +147,7 @@ class ToolRegistry:
     def has_tool(self, name: str) -> bool:
         """Check whether a tool exists."""
 
-        return name in self._tools
+        return isinstance(name, str) and name in self._tools
 
     def count(self) -> int:
         """Return the number of registered tools."""
