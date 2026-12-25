@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from app.core.auth import decode_access_token
 from app.db.database import get_db
 from app.models.user import User
+from sqlalchemy import select
 
+from app.models.incident import Incident
 
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/api/v1/auth/login"
@@ -36,3 +38,24 @@ def get_current_user(
         raise credentials_exception
 
     return user
+
+
+def get_owned_incident(
+    incident_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Incident:
+    incident = db.scalar(
+        select(Incident).where(
+            Incident.id == incident_id,
+            Incident.user_id == current_user.id,
+        )
+    )
+
+    if incident is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Incident not found",
+        )
+
+    return incident
