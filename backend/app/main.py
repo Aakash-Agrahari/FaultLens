@@ -5,6 +5,7 @@ from app.api.routes import (
     logs,
     investigation,
     approvals,
+    auth,
 )
 
 
@@ -18,6 +19,7 @@ app.include_router(incidents.router)
 app.include_router(logs.router)
 app.include_router(investigation.router)
 app.include_router(approvals.router)
+app.include_router(auth.router)
 
 
 @app.get("/")
