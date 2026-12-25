@@ -15,6 +15,7 @@ from app.models.ai_investigation import IncidentInvestigation
 from app.models.approval_request import ApprovalRequest
 from app.models.investigation_checkpoint import InvestigationCheckpoint
 from app.models.remediation_audit import RemediationAudit
+from app.models.user import User
 
 config = context.config
 
