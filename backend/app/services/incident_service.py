@@ -10,8 +10,10 @@ from app.schemas.incident import IncidentCreate, IncidentUpdate
 def create_incident(
     db: Session,
     incident_data: IncidentCreate,
+    user_id: UUID,
 ):
     incident = Incident(
+        user_id=user_id,
         title=incident_data.title,
         description=incident_data.description,
         severity=incident_data.severity,
@@ -24,9 +26,14 @@ def create_incident(
     return incident
 
 
-def get_all_incidents(db: Session):
-    statement = select(Incident).order_by(
-        Incident.created_at.desc()
+def get_all_incidents(
+    db: Session,
+    user_id: UUID,
+):
+    statement = (
+        select(Incident)
+        .where(Incident.user_id == user_id)
+        .order_by(Incident.created_at.desc())
     )
 
     return db.scalars(statement).all()
@@ -35,8 +42,14 @@ def get_all_incidents(db: Session):
 def get_incident_by_id(
     db: Session,
     incident_id: UUID,
+    user_id: UUID,
 ):
-    return db.get(Incident, incident_id)
+    statement = select(Incident).where(
+        Incident.id == incident_id,
+        Incident.user_id == user_id,
+    )
+
+    return db.scalar(statement)
 
 
 def update_incident(
@@ -74,16 +87,8 @@ def search_historical_incidents(
     status: str | None = None,
     exclude_incident_id: UUID | None = None,
     limit: int = 5,
+    user_id: UUID | None = None,
 ) -> list[Incident]:
-    """
-    Search historical incidents by title and description.
-
-    Results are ordered newest first. Optional filters can narrow
-    the search by severity and status.
-    """
-
-    # Escape SQL LIKE wildcard characters so user input is treated
-    # as literal text rather than a wildcard expression.
     escaped_query = (
         query.strip()
         .replace("\\", "\\\\")
@@ -94,16 +99,11 @@ def search_historical_incidents(
     search_pattern = f"%{escaped_query}%"
 
     statement = select(Incident).where(
+        Incident.user_id == user_id,
         or_(
-            Incident.title.ilike(
-                search_pattern,
-                escape="\\",
-            ),
-            Incident.description.ilike(
-                search_pattern,
-                escape="\\",
-            ),
-        )
+            Incident.title.ilike(search_pattern, escape="\\"),
+            Incident.description.ilike(search_pattern, escape="\\"),
+        ),
     )
 
     if severity is not None:
