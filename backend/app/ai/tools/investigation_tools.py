@@ -99,7 +99,27 @@ def register_investigation_tools(
     registry: ToolRegistry,
     db: Session | None = None,
     session_factory: Callable[[], Session] | None = None,
+    user_id: UUID | None = None,
 ) -> ToolRegistry:
+    if user_id is None:
+        raise ValueError(
+            "An authenticated user ID is required to register investigation tools."
+        )
+
+    def get_owned_incident(
+        tool_db: Session,
+        incident_id: UUID,
+    ):
+        incident = get_incident_by_id(
+            tool_db,
+            incident_id,
+            user_id,
+        )
+
+        if incident is None:
+            raise ValueError("Incident not found.")
+
+        return incident
 
     def get_incident_details(
         incident_id: str,
@@ -107,11 +127,7 @@ def register_investigation_tools(
         parsed_id = _parse_incident_id(incident_id)
 
         with _tool_db_session(db, session_factory) as tool_db:
-            incident = get_incident_by_id(tool_db, parsed_id)
-
-            if incident is None:
-                raise ValueError("Incident not found.")
-
+            incident = get_owned_incident(tool_db, parsed_id)
             return _to_json(incident)
 
     def fetch_incident_logs_tool(
@@ -129,6 +145,8 @@ def register_investigation_tools(
             )
 
         with _tool_db_session(db, session_factory) as tool_db:
+            get_owned_incident(tool_db, parsed_id)
+
             logs = get_incident_logs(tool_db, parsed_id)
             selected_logs = logs[:limit]
 
@@ -146,6 +164,8 @@ def register_investigation_tools(
         parsed_id = _parse_incident_id(incident_id)
 
         with _tool_db_session(db, session_factory) as tool_db:
+            get_owned_incident(tool_db, parsed_id)
+
             result = get_log_analysis(tool_db, parsed_id)
             return _to_json(result)
 
@@ -155,7 +175,13 @@ def register_investigation_tools(
         parsed_id = _parse_incident_id(incident_id)
 
         with _tool_db_session(db, session_factory) as tool_db:
-            result = investigate_incident(tool_db, parsed_id)
+            get_owned_incident(tool_db, parsed_id)
+
+            result = investigate_incident(
+                tool_db,
+                parsed_id,
+                user_id,
+            )
             return _to_json(result)
 
     def search_historical_incidents_tool(
@@ -165,7 +191,6 @@ def register_investigation_tools(
         exclude_incident_id: str | None = None,
         limit: int = 5,
     ) -> dict[str, Any]:
-
         if not isinstance(query, str) or not query.strip():
             raise ValueError(
                 "Search query must be a non-empty string."
@@ -211,6 +236,7 @@ def register_investigation_tools(
                 status=status.strip() if status else None,
                 exclude_incident_id=excluded_id,
                 limit=limit,
+                user_id=user_id,
             )
 
             serialized_incidents = _to_json(incidents)
@@ -230,7 +256,6 @@ def register_investigation_tools(
                 "incidents": serialized_incidents,
             }
 
-    
     def update_incident_status_tool(
         incident_id: str,
         status: str,
@@ -247,10 +272,7 @@ def register_investigation_tools(
             )
 
         with _tool_db_session(db, session_factory) as tool_db:
-            incident = get_incident_by_id(tool_db, parsed_id)
-
-            if incident is None:
-                raise ValueError("Incident not found.")
+            incident = get_owned_incident(tool_db, parsed_id)
 
             previous_status = incident.status
 
@@ -261,27 +283,12 @@ def register_investigation_tools(
                     incident_data=IncidentUpdate(status=status),
                 )
 
-            # Force a fresh database read instead of relying on
-            # SQLAlchemy's existing identity-map object.
             tool_db.expire_all()
-            verified_incident = get_incident_by_id(
+
+            verified_incident = get_owned_incident(
                 tool_db,
                 parsed_id,
             )
-
-            if verified_incident is None:
-                return {
-                    "success": True,
-                    "incident_id": str(parsed_id),
-                    "previous_status": previous_status,
-                    "new_status": status,
-                    "verification": {
-                        "verified": False,
-                        "expected_status": status,
-                        "actual_status": None,
-                        "message": "Incident could not be retrieved after remediation.",
-                    },
-                }
 
             actual_status = verified_incident.status
             verified = actual_status == status
@@ -298,8 +305,11 @@ def register_investigation_tools(
                     "message": (
                         "Remediation verified successfully."
                         if verified
-                        else "Remediation verification failed. "
-                        "The actual status does not match the requested status."
+                        else (
+                            "Remediation verification failed. "
+                            "The actual status does not match "
+                            "the requested status."
+                        )
                     ),
                 },
                 "message": (
@@ -308,7 +318,6 @@ def register_investigation_tools(
                     else "Incident status update could not be verified."
                 ),
             }
-
 
     registry.register(
         name="get_incident_details",
@@ -411,12 +420,12 @@ def register_investigation_tools(
     registry.register(
         name="search_historical_incidents",
         description=(
-            "Search previous incidents by matching text in their "
-            "titles and descriptions. Optionally filter by severity "
-            "and status, exclude the incident currently being "
-            "investigated, and limit the number of results. "
-            "Use historical incidents as supporting context, not "
-            "as proof that the current incident has the same cause."
+            "Search previous incidents belonging to the authenticated "
+            "user by matching text in their titles and descriptions. "
+            "Optionally filter by severity and status, exclude the "
+            "incident currently being investigated, and limit results. "
+            "Use historical incidents as supporting context, not as "
+            "proof that the current incident has the same cause."
         ),
         parameters={
             "type": "object",
