@@ -1,6 +1,36 @@
 from uuid import uuid4
+from types import SimpleNamespace
 
+import pytest
+from fastapi import HTTPException
+
+from app.main import app
+from app.api.dependencies import get_current_user, get_owned_incident
 from app.api.routes import investigation as investigation_routes
+
+
+@pytest.fixture
+def authenticated_client(client, fake_db):
+    test_user = SimpleNamespace(id=uuid4())
+
+    def override_current_user():
+        return test_user
+
+    def override_owned_incident():
+        if fake_db.incident is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Incident not found",
+            )
+        return fake_db.incident
+
+    app.dependency_overrides[get_current_user] = override_current_user
+    app.dependency_overrides[get_owned_incident] = override_owned_incident
+
+    yield client
+
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_owned_incident, None)
 
 
 def create_fake_ai_result(incident_id):
@@ -45,19 +75,19 @@ def mock_ai_endpoint_dependencies(monkeypatch, fake_result):
     monkeypatch.setattr(
         investigation_routes,
         "investigate_incident",
-        lambda db, incident_id: {}
+        lambda db, incident_id, user_id: {}
     )
 
     monkeypatch.setattr(
         investigation_routes,
         "prepare_ai_investigation",
-        lambda db, incident_id, investigation_report=None: {
+        lambda db, incident_id, user_id, investigation_report=None: {
             "system_prompt": "Test system prompt",
             "user_prompt": "Test user prompt"
         }
     )
 
-    async def fake_create_tool_loop():
+    async def fake_create_tool_loop(user_id):
         return object()
 
     monkeypatch.setattr(
@@ -83,7 +113,7 @@ def mock_ai_endpoint_dependencies(monkeypatch, fake_result):
 
 
 def test_ai_investigation_endpoint_returns_success(
-    client, monkeypatch
+    authenticated_client, monkeypatch
 ):
     incident_id = uuid4()
     fake_result = create_fake_ai_result(incident_id)
@@ -93,7 +123,7 @@ def test_ai_investigation_endpoint_returns_success(
         fake_result
     )
 
-    response = client.post(
+    response = authenticated_client.post(
         f"/api/v1/incidents/{incident_id}/ai-investigation"
     )
 
@@ -109,7 +139,7 @@ def test_ai_investigation_endpoint_returns_success(
 
 
 def test_ai_investigation_endpoint_handles_missing_result(
-    client, monkeypatch
+    authenticated_client, monkeypatch
 ):
     incident_id = uuid4()
 
@@ -118,7 +148,7 @@ def test_ai_investigation_endpoint_handles_missing_result(
         None
     )
 
-    response = client.post(
+    response = authenticated_client.post(
         f"/api/v1/incidents/{incident_id}/ai-investigation"
     )
 
@@ -129,10 +159,10 @@ def test_ai_investigation_endpoint_handles_missing_result(
     )
 
 
-def test_investigation_history_endpoint(client):
+def test_investigation_history_endpoint(authenticated_client):
     incident_id = uuid4()
 
-    response = client.get(
+    response = authenticated_client.get(
         f"/api/v1/incidents/{incident_id}/ai-investigations"
     )
 
@@ -146,13 +176,13 @@ def test_investigation_history_endpoint(client):
 
 
 def test_investigation_history_returns_404_for_missing_incident(
-    client, fake_db
+    authenticated_client, fake_db
 ):
     incident_id = uuid4()
 
     fake_db.incident = None
 
-    response = client.get(
+    response = authenticated_client.get(
         f"/api/v1/incidents/{incident_id}/ai-investigations"
     )
 

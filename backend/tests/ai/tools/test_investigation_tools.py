@@ -14,11 +14,17 @@ def db():
 
 
 @pytest.fixture
-def registry(db):
+def user_id():
+    return uuid4()
+
+
+@pytest.fixture
+def registry(db, user_id):
     tool_registry = ToolRegistry()
     investigation_tools.register_investigation_tools(
         tool_registry,
         db,
+        user_id=user_id,
     )
     return tool_registry
 
@@ -62,7 +68,7 @@ def test_incident_details_returns_serializable_data(
     monkeypatch.setattr(
         investigation_tools,
         "get_incident_by_id",
-        lambda db, parsed_id: {
+        lambda db, parsed_id, user_id: {
             "id": parsed_id,
             "title": "Database failure",
             "created_at": datetime(
@@ -93,7 +99,7 @@ def test_incident_details_rejects_missing_incident(
     monkeypatch.setattr(
         investigation_tools,
         "get_incident_by_id",
-        lambda db, incident_id: None,
+        lambda db, incident_id, user_id: None,
     )
 
     function = get_function(registry, "get_incident_details")
@@ -201,7 +207,7 @@ def test_rule_based_investigation_returns_report(
     monkeypatch.setattr(
         investigation_tools,
         "investigate_incident",
-        lambda db, incident_id: expected,
+        lambda db, incident_id, user_id: expected,
     )
 
     function = get_function(
@@ -226,7 +232,7 @@ def test_rule_based_investigation_converts_datetime_and_uuid(
     monkeypatch.setattr(
         investigation_tools,
         "investigate_incident",
-        lambda db, parsed_id: {
+        lambda db, parsed_id, user_id: {
             "incident_id": parsed_id,
             "generated_at": generated_at,
         },
@@ -245,6 +251,7 @@ def test_rule_based_investigation_converts_datetime_and_uuid(
 
 def test_historical_search_returns_serializable_results(
     registry,
+    user_id,
     monkeypatch,
 ):
     incident_id = uuid4()
@@ -295,6 +302,7 @@ def test_historical_search_returns_serializable_results(
     assert captured["severity"] == "high"
     assert captured["status"] == "resolved"
     assert captured["limit"] == 5
+    assert captured["user_id"] == user_id
 
 
 def test_historical_search_supports_excluding_current_incident(
@@ -402,7 +410,7 @@ def test_update_incident_status_updates_existing_incident(
     monkeypatch.setattr(
         investigation_tools,
         "get_incident_by_id",
-        lambda db, parsed_id: incident,
+        lambda db, parsed_id, user_id: incident,
     )
 
     def fake_update(db, incident, incident_data):
@@ -438,7 +446,7 @@ def test_update_incident_status_rejects_missing_incident(
     monkeypatch.setattr(
         investigation_tools,
         "get_incident_by_id",
-        lambda db, parsed_id: None,
+        lambda db, parsed_id, user_id: None,
     )
 
     function = get_function(registry, "update_incident_status")
@@ -457,7 +465,7 @@ def test_update_incident_status_handles_unchanged_status(
     monkeypatch.setattr(
         investigation_tools,
         "get_incident_by_id",
-        lambda db, parsed_id: incident,
+        lambda db, parsed_id, user_id: incident,
     )
 
     update_called = False
