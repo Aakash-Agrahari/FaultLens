@@ -1,9 +1,10 @@
-import re
 import json
-from uuid import UUID
+import re
 from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.incident import Incident
@@ -37,29 +38,39 @@ def serialize_log_entry(entry):
             if entry.timestamp else None
         ),
         "level": entry.level,
-        "message": entry.message[:2000]
+        "message": entry.message[:2000],
     }
 
 
 def prepare_ai_investigation(
     db: Session,
     incident_id: UUID,
-    investigation_report: dict | None = None
+    user_id: UUID,
+    investigation_report: dict | None = None,
 ):
     """Prepare incident evidence and provider-independent prompts."""
 
-    incident = db.get(Incident, incident_id)
+    incident = db.scalar(
+        select(Incident).where(
+            Incident.id == incident_id,
+            Incident.user_id == user_id,
+        )
+    )
 
     if incident is None:
         raise HTTPException(
             status_code=404,
-            detail="Incident not found"
+            detail="Incident not found",
         )
 
     report = (
         investigation_report
         if investigation_report is not None
-        else investigate_incident(db, incident_id)
+        else investigate_incident(
+            db,
+            incident_id,
+            user_id,
+        )
     )
 
     incident_context = {
@@ -67,7 +78,7 @@ def prepare_ai_investigation(
         "description": incident.description,
         "severity": incident.severity,
         "status": incident.status,
-        "created_at": incident.created_at.isoformat()
+        "created_at": incident.created_at.isoformat(),
     }
 
     summary = report["summary"]
@@ -89,7 +100,7 @@ def prepare_ai_investigation(
         "recent_errors": [
             serialize_log_entry(entry)
             for entry in summary["recent_errors"]
-        ]
+        ],
     }
 
     pattern_context = [
@@ -102,7 +113,7 @@ def prepare_ai_investigation(
             "evidence": [
                 serialize_log_entry(entry)
                 for entry in finding["evidence"][:5]
-            ]
+            ],
         }
         for finding in pattern_analysis["findings"]
     ]
@@ -115,7 +126,7 @@ def prepare_ai_investigation(
             "events": [
                 serialize_log_entry(entry)
                 for entry in group["events"][:5]
-            ]
+            ],
         }
         for group in correlations["groups"][:10]
     ]
@@ -130,7 +141,7 @@ def prepare_ai_investigation(
             "evidence": [
                 serialize_log_entry(entry)
                 for entry in anomaly["evidence"][:5]
-            ]
+            ],
         }
         for anomaly in anomalies["anomalies"][:5]
     ]
@@ -139,12 +150,12 @@ def prepare_ai_investigation(
         "summary": summary_context,
         "pattern_findings": pattern_context,
         "correlation_groups": correlation_context,
-        "anomalies": anomaly_context
+        "anomalies": anomaly_context,
     }
 
     system_prompt, user_prompt = build_investigation_prompt(
         incident_context=incident_context,
-        evidence_context=evidence_context
+        evidence_context=evidence_context,
     )
 
     response_schema = RootCauseAnalysis.model_json_schema()
@@ -158,7 +169,7 @@ def prepare_ai_investigation(
 
     return {
         "system_prompt": system_prompt,
-        "user_prompt": user_prompt
+        "user_prompt": user_prompt,
     }
 
 
@@ -172,7 +183,7 @@ def parse_root_cause_result(content: str) -> RootCauseAnalysis:
             r"^```(?:json)?\s*",
             "",
             content,
-            flags=re.IGNORECASE
+            flags=re.IGNORECASE,
         )
         content = re.sub(r"\s*```$", "", content)
 
@@ -188,7 +199,7 @@ def validate_generation_result(result):
 def mark_investigation_failed(
     db: Session,
     investigation: IncidentInvestigation,
-    error_message: str
+    error_message: str,
 ):
     """Persist a failed investigation status safely."""
 
@@ -210,21 +221,21 @@ def mark_investigation_failed(
 async def run_ai_investigation(
     db: Session,
     incident_id: UUID,
-    investigation_report: dict | None = None
+    user_id: UUID,
+    investigation_report: dict | None = None,
 ):
     """Run an AI investigation and persist its result."""
 
-    # Prepare evidence and verify that the incident exists.
     prompts = prepare_ai_investigation(
-        db,
-        incident_id,
-        investigation_report=investigation_report
+        db=db,
+        incident_id=incident_id,
+        user_id=user_id,
+        investigation_report=investigation_report,
     )
 
-    # Create and commit the pending investigation before provider calls.
     investigation = IncidentInvestigation(
         incident_id=incident_id,
-        status="pending"
+        status="pending",
     )
 
     db.add(investigation)
@@ -232,10 +243,8 @@ async def run_ai_investigation(
     db.refresh(investigation)
 
     try:
-        # Register configured providers.
         initialize_providers()
 
-        # Discover models dynamically.
         catalog = ModelCatalog(provider_registry)
         catalog_result = await catalog.refresh_all()
 
@@ -244,48 +253,46 @@ async def run_ai_investigation(
         if not discovered_models:
             raise HTTPException(
                 status_code=503,
-                detail="No models are currently available for investigation."
+                detail=(
+                    "No models are currently available "
+                    "for investigation."
+                ),
             )
 
-        # Create model selector and fallback executor.
         selector = ModelSelector(catalog)
         fallback = FallbackExecutor(selector)
 
-        # Estimate input tokens for model selection.
         combined_prompt = (
             prompts["system_prompt"] + prompts["user_prompt"]
         )
 
         estimated_input_tokens = max(
             1,
-            (len(combined_prompt) + 3) // 4
+            (len(combined_prompt) + 3) // 4,
         )
 
         requirements = ModelRequirements(
             required_capabilities={"content_generation"},
             minimum_context_window=16000,
-            require_structured_output=False
+            require_structured_output=False,
         )
 
         request = GenerationRequest(
             system_prompt=prompts["system_prompt"],
             user_prompt=prompts["user_prompt"],
             temperature=0.2,
-            max_output_tokens=2048
+            max_output_tokens=2048,
         )
 
-        # Generate the response with automatic fallback.
         result = await fallback.generate(
             request=request,
             requirements=requirements,
             estimated_input_tokens=estimated_input_tokens,
-            result_validator=validate_generation_result
+            result_validator=validate_generation_result,
         )
 
-        # Validate and parse the final response.
         analysis = parse_root_cause_result(result.content)
 
-        # Persist successful investigation.
         investigation.status = "completed"
         investigation.analysis = analysis.model_dump()
         investigation.provider = result.provider
@@ -307,14 +314,14 @@ async def run_ai_investigation(
                 "provider": result.provider,
                 "model": result.model,
                 "usage": result.usage,
-                "finish_reason": result.finish_reason
+                "finish_reason": result.finish_reason,
             },
             "model_discovery": {
                 "total_discovered": len(discovered_models),
                 "provider_discovery_failures": list(
                     catalog_result["failures"].keys()
-                )
-            }
+                ),
+            },
         }
 
     except FallbackExecutionError as exc:
@@ -326,7 +333,7 @@ async def run_ai_investigation(
         mark_investigation_failed(
             db,
             investigation,
-            error_message
+            error_message,
         )
 
         raise HTTPException(
@@ -335,27 +342,26 @@ async def run_ai_investigation(
                 "AI investigation could not be completed. "
                 f"All available model attempts failed "
                 f"({len(exc.attempts)} attempts)."
-            )
+            ),
         ) from exc
 
     except HTTPException as exc:
         mark_investigation_failed(
             db,
             investigation,
-            str(exc.detail)
+            str(exc.detail),
         )
         raise
 
     except Exception as exc:
-        # Keep raw exception details out of the database response.
         mark_investigation_failed(
             db,
             investigation,
             "An unexpected error occurred during AI investigation. "
-            "Check server logs for details."
+            "Check server logs for details.",
         )
 
         raise HTTPException(
             status_code=503,
-            detail="AI investigation failed. Please try again later."
+            detail="AI investigation failed. Please try again later.",
         ) from exc
