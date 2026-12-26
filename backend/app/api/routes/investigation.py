@@ -3,7 +3,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import (
+    get_current_user,
+    get_owned_incident,
+)
 from app.db.database import get_db
+from app.models.user import User
 from app.models.incident import Incident
 from app.models.ai_investigation import IncidentInvestigation
 
@@ -35,8 +40,14 @@ router = APIRouter(
 def run_incident_investigation(
     incident_id: UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    incident: Incident = Depends(get_owned_incident),
 ):
-    return investigate_incident(db, incident_id)
+    return investigate_incident(
+        db,
+        incident_id,
+        current_user.id,
+    )
 
 
 @router.post(
@@ -46,23 +57,26 @@ def run_incident_investigation(
 async def run_ai_incident_investigation(
     incident_id: UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    incident: Incident = Depends(get_owned_incident),
 ):
-    # Build the deterministic investigation report and prompts.
     investigation_report = investigate_incident(
         db=db,
         incident_id=incident_id,
+        user_id=current_user.id,
     )
 
     prompts = prepare_ai_investigation(
         db=db,
         incident_id=incident_id,
+        user_id=current_user.id,
         investigation_report=investigation_report,
     )
 
-    # Create the provider-neutral tool-calling loop.
-    tool_loop = await create_investigation_tool_loop()
+    tool_loop = await create_investigation_tool_loop(
+        user_id=current_user.id,
+    )
 
-    # Run the complete investigation graph.
     graph_result = await run_investigation(
         db=db,
         incident_id=incident_id,
@@ -94,15 +108,9 @@ async def run_ai_incident_investigation(
 def get_ai_investigation_history(
     incident_id: UUID,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    incident: Incident = Depends(get_owned_incident),
 ):
-    incident = db.get(Incident, incident_id)
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Incident not found",
-        )
-
     investigations = (
         db.query(IncidentInvestigation)
         .filter(
