@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 
 interface StatCardProps {
   title: string;
@@ -7,7 +7,8 @@ interface StatCardProps {
   change: string;
   description: string;
   icon: LucideIcon;
-  trend: "up" | "down" | "neutral";
+  direction: "up" | "down" | "neutral";
+  sentiment: "positive" | "negative" | "neutral";
   accent: string;
 }
 
@@ -17,13 +18,26 @@ export default function StatCard({
   change,
   description,
   icon: Icon,
-  trend,
+  direction,
+  sentiment,
   accent,
 }: StatCardProps) {
-  const TrendIcon = trend === "down" ? ArrowDownRight : ArrowUpRight;
+  const TrendIcon =
+    direction === "up"
+      ? ArrowUpRight
+      : direction === "down"
+        ? ArrowDownRight
+        : Minus;
+
+  const trendColor =
+    sentiment === "positive"
+      ? "bg-emerald-400/10 text-emerald-400"
+      : sentiment === "negative"
+        ? "bg-red-400/10 text-red-400"
+        : "bg-zinc-400/10 text-zinc-400";
 
   return (
-    <div className="group rounded-xl border border-white/[0.07] bg-[#14151b] p-5 transition-colors hover:border-white/[0.13]">
+    <div className="rounded-xl border border-white/[0.07] bg-[#14151b] p-5 transition-colors hover:border-white/[0.13]">
       <div className="flex items-start justify-between">
         <p className="text-[13px] font-medium text-zinc-400">{title}</p>
         <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${accent}`}>
@@ -36,16 +50,8 @@ export default function StatCard({
           {value}
         </h2>
 
-        <span
-          className={`mb-1 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium ${
-            trend === "up"
-              ? "bg-red-400/10 text-red-400"
-              : trend === "down"
-                ? "bg-emerald-400/10 text-emerald-400"
-                : "bg-zinc-400/10 text-zinc-400"
-          }`}
-        >
-          {trend !== "neutral" && <TrendIcon size={12} />}
+        <span className={`mb-1 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium ${trendColor}`}>
+          <TrendIcon size={12} />
           {change}
         </span>
       </div>
