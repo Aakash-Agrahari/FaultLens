@@ -138,7 +138,7 @@ export default function Incidents() {
     if (!newTitle.trim() || !newService.trim()) return;
 
     const incident: Incident = {
-      id: `INC-${1043 + incidents.length - initialIncidents.length}`,
+      id: `INC-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
       title: newTitle.trim(),
       service: newService.trim(),
       severity: newSeverity,
