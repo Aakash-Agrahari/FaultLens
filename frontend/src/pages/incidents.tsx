@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   ArrowDown,
@@ -86,6 +87,7 @@ const statusStyles: Record<Status, string> = {
 };
 
 export default function Incidents() {
+  const navigate = useNavigate();  
   const [incidents, setIncidents] = useState(initialIncidents);
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("All");
@@ -293,9 +295,22 @@ export default function Incidents() {
             <tbody>
               {filteredIncidents.map((incident) => (
                 <tr
-                  key={incident.id}
-                  className="border-b border-white/[0.045] transition hover:bg-white/[0.025]"
-                >
+                    key={incident.id}
+                    onClick={() =>
+                        navigate(`/incidents/${incident.id}`, {
+                        state: { incident },
+                        })
+                    }
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                        navigate(`/incidents/${incident.id}`, {
+                            state: { incident },
+                        });
+                        }
+                    }}
+                    className="cursor-pointer border-b border-white/[0.045] transition hover:bg-blue-500/[0.035] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500"
+                    >
                   <td className="px-5 py-4">
                     <p className="text-xs font-medium text-zinc-200">
                       {incident.title}
