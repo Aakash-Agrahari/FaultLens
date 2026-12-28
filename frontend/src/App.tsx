@@ -1,7 +1,8 @@
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AppSidebar from "./components/layout/app-sidebar";
 import AppHeader from "./components/layout/app-header";
 import Overview from "./pages/overview";
+import Incidents from "./pages/incidents";
 import PlaceholderPage from "./pages/placeholder-page";
 
 function AppLayout() {
@@ -15,15 +16,8 @@ function AppLayout() {
         <main className="flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<Overview />} />
-            <Route
-              path="/incidents"
-              element={
-                <PlaceholderPage
-                  title="Incident Management"
-                  description="Monitor, organize, and investigate service incidents from one central workspace."
-                />
-              }
-            />
+            <Route path="/incidents" element={<Incidents />} />
+
             <Route
               path="/logs"
               element={
@@ -33,6 +27,7 @@ function AppLayout() {
                 />
               }
             />
+
             <Route
               path="/investigations"
               element={
@@ -42,6 +37,7 @@ function AppLayout() {
                 />
               }
             />
+
             <Route
               path="/approvals"
               element={
@@ -51,6 +47,7 @@ function AppLayout() {
                 />
               }
             />
+
             <Route
               path="/workflows"
               element={
@@ -60,6 +57,7 @@ function AppLayout() {
                 />
               }
             />
+
             <Route
               path="/settings"
               element={
@@ -69,6 +67,8 @@ function AppLayout() {
                 />
               }
             />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>
