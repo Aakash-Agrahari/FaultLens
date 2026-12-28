@@ -342,12 +342,19 @@ export default function Incidents() {
 
                   <td className="px-4 py-4">
                     <button
-                      title="Incident details will be available in the next step"
-                      className="rounded-md p-2 text-zinc-500 hover:bg-white/[0.06] hover:text-blue-400"
+                        onClick={(event) => {
+                        event.stopPropagation();
+                        navigate(`/incidents/${incident.id}`, {
+                            state: { incident },
+                        });
+                        }}
+                        title="View incident details"
+                        aria-label={`View details for ${incident.id}`}
+                        className="rounded-md p-2 text-zinc-500 hover:bg-white/[0.06] hover:text-blue-400"
                     >
-                      <ArrowUpRight size={15} />
+                        <ArrowUpRight size={15} />
                     </button>
-                  </td>
+                    </td>
                 </tr>
               ))}
 
