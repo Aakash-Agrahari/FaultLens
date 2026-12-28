@@ -3,6 +3,7 @@ import AppSidebar from "./components/layout/app-sidebar";
 import AppHeader from "./components/layout/app-header";
 import Overview from "./pages/overview";
 import Incidents from "./pages/incidents";
+import IncidentDetails from "./pages/incident-details";
 import PlaceholderPage from "./pages/placeholder-page";
 
 function AppLayout() {
@@ -16,7 +17,13 @@ function AppLayout() {
         <main className="flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<Overview />} />
+
             <Route path="/incidents" element={<Incidents />} />
+
+            <Route
+              path="/incidents/:id"
+              element={<IncidentDetails />}
+            />
 
             <Route
               path="/logs"
