@@ -1,11 +1,13 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Activity, ArrowRight, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import axios from "axios";
 import { authService } from "@/services/auth.service";
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const registered = location.state?.registered === true;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -13,7 +15,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleLogin(event: React.FormEvent<HTMLFormElement>) {
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setLoading(true);
@@ -60,6 +62,12 @@ export default function Login() {
             </p>
           </div>
 
+          {registered && (
+            <div className="mb-5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-400">
+              Your account has been created. You can sign in now.
+            </div>
+          )}
+
           <form onSubmit={handleLogin} className="space-y-5">
             <div>
               <label
@@ -81,14 +89,12 @@ export default function Login() {
             </div>
 
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <label
-                  htmlFor="password"
-                  className="text-xs font-medium text-zinc-300"
-                >
-                  Password
-                </label>
-              </div>
+              <label
+                htmlFor="password"
+                className="mb-2 block text-xs font-medium text-zinc-300"
+              >
+                Password
+              </label>
 
               <div className="relative">
                 <LockKeyhole
@@ -134,6 +140,16 @@ export default function Login() {
               {!loading && <ArrowRight size={16} />}
             </button>
           </form>
+
+          <p className="mt-6 text-center text-xs text-zinc-500">
+            Don't have an account?{" "}
+            <Link
+              to="/register"
+              className="font-medium text-blue-400 transition hover:text-blue-300"
+            >
+              Create account
+            </Link>
+          </p>
         </div>
 
         <p className="mt-6 text-center text-xs text-zinc-600">
