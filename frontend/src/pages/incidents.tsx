@@ -164,6 +164,7 @@ export default function Incidents() {
       });
 
       setIncidents((previous) => [createdIncident, ...previous]);
+      window.dispatchEvent(new Event("faultlens:incidents-updated"));
       setShowCreate(false);
       setNewTitle("");
       setNewDescription("");
