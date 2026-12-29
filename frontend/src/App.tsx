@@ -6,6 +6,7 @@ import Incidents from "./pages/incidents";
 import IncidentDetails from "./pages/incident-details";
 import PlaceholderPage from "./pages/placeholder-page";
 import Login from "./pages/login";
+import Register from "./pages/register";
 
 function AppLayout() {
   return (
@@ -94,6 +95,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
         <Route path="/*" element={<ProtectedApp />} />
       </Routes>
     </BrowserRouter>
