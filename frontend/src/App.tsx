@@ -5,6 +5,7 @@ import Overview from "./pages/overview";
 import Incidents from "./pages/incidents";
 import IncidentDetails from "./pages/incident-details";
 import PlaceholderPage from "./pages/placeholder-page";
+import Login from "./pages/login";
 
 function AppLayout() {
   return (
@@ -17,13 +18,8 @@ function AppLayout() {
         <main className="flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<Overview />} />
-
             <Route path="/incidents" element={<Incidents />} />
-
-            <Route
-              path="/incidents/:id"
-              element={<IncidentDetails />}
-            />
+            <Route path="/incidents/:id" element={<IncidentDetails />} />
 
             <Route
               path="/logs"
@@ -83,10 +79,23 @@ function AppLayout() {
   );
 }
 
+function ProtectedApp() {
+  const token = sessionStorage.getItem("faultlens_access_token");
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return <AppLayout />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <AppLayout />
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/*" element={<ProtectedApp />} />
+      </Routes>
     </BrowserRouter>
   );
 }
