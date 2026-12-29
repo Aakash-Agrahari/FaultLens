@@ -13,7 +13,8 @@ import {
   Workflow,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { incidentsService } from "@/services/incidents.service";
 
 const navigation = [
   {
@@ -40,6 +41,32 @@ interface AppSidebarProps {
 
 export default function AppSidebar({ onNavigate }: AppSidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [incidentCount, setIncidentCount] = useState(0);
+
+  const loadIncidentCount = useCallback(async () => {
+    try {
+      const incidents = await incidentsService.getAll();
+      setIncidentCount(incidents.length);
+    } catch {
+      setIncidentCount(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadIncidentCount();
+
+    window.addEventListener(
+      "faultlens:incidents-updated",
+      loadIncidentCount,
+    );
+
+    return () => {
+      window.removeEventListener(
+        "faultlens:incidents-updated",
+        loadIncidentCount,
+      );
+    };
+  }, [loadIncidentCount]);
 
   return (
     <aside
@@ -80,6 +107,7 @@ export default function AppSidebar({ onNavigate }: AppSidebarProps) {
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-xs font-semibold text-violet-300">
             {collapsed ? "F" : "FT"}
           </div>
+
           {!collapsed && (
             <>
               <div className="min-w-0 flex-1">
@@ -120,13 +148,21 @@ export default function AppSidebar({ onNavigate }: AppSidebarProps) {
                       }`
                     }
                   >
-                    <Icon size={17} strokeWidth={1.8} className="shrink-0" />
+                    <Icon
+                      size={17}
+                      strokeWidth={1.8}
+                      className="shrink-0"
+                    />
+
                     {!collapsed && <span>{item.title}</span>}
-                    {!collapsed && item.title === "Incidents" && (
-                      <span className="ml-auto rounded-md bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-400">
-                        3
-                      </span>
-                    )}
+
+                    {!collapsed &&
+                      item.title === "Incidents" &&
+                      incidentCount > 0 && (
+                        <span className="ml-auto rounded-md bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-400">
+                          {incidentCount > 99 ? "99+" : incidentCount}
+                        </span>
+                      )}
                   </NavLink>
                 );
               })}
@@ -161,6 +197,7 @@ export default function AppSidebar({ onNavigate }: AppSidebarProps) {
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-400 to-violet-500 text-[11px] font-semibold text-white">
             U
           </div>
+
           {!collapsed && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium text-zinc-200">
@@ -171,7 +208,10 @@ export default function AppSidebar({ onNavigate }: AppSidebarProps) {
               </p>
             </div>
           )}
-          {!collapsed && <GitPullRequestArrow size={15} className="text-zinc-500" />}
+
+          {!collapsed && (
+            <GitPullRequestArrow size={15} className="text-zinc-500" />
+          )}
         </div>
       </div>
 
