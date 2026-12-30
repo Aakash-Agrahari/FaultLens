@@ -52,3 +52,31 @@ export interface IncidentUpdateRequest {
   severity?: IncidentSeverity;
   status?: IncidentStatus;
 }
+
+export interface LogEntry {
+  id: string;
+  incident_id: string;
+  source_file: string;
+  line_number: number;
+  timestamp: string | null;
+  level: string;
+  message: string;
+  created_at: string;
+}
+
+export interface LogUploadResponse {
+  incident_id: string;
+  filename: string;
+  total_lines: number;
+  entries_created: number;
+  level_counts: Record<string, number>;
+}
+
+export interface LogSummary {
+  incident_id: string;
+  total_entries: number;
+  level_counts: Record<string, number>;
+  first_timestamp: string | null;
+  last_timestamp: string | null;
+  recent_entries: LogEntry[];
+}
