@@ -7,6 +7,7 @@ import IncidentDetails from "./pages/incident-details";
 import PlaceholderPage from "./pages/placeholder-page";
 import Login from "./pages/login";
 import Register from "./pages/register";
+import Logs from "./pages/logs";
 
 function AppLayout() {
   return (
@@ -22,15 +23,7 @@ function AppLayout() {
             <Route path="/incidents" element={<Incidents />} />
             <Route path="/incidents/:id" element={<IncidentDetails />} />
 
-            <Route
-              path="/logs"
-              element={
-                <PlaceholderPage
-                  title="Log Explorer"
-                  description="Search, filter, and analyze application logs across your incidents."
-                />
-              }
-            />
+            <Route path="/logs" element={<Logs />} />
 
             <Route
               path="/investigations"
