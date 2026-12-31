@@ -190,3 +190,22 @@ export interface IncidentInvestigationResponse {
   anomalies: LogAnomalyResponse;
 }
 
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+
+export interface ApprovalRequest {
+  id: string;
+  incident_id: string;
+  tool_call_id: string;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+  status: ApprovalStatus;
+  decision_reason: string | null;
+  expires_at: string;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface ApprovalDecisionRequest {
+  reason?: string | null;
+}
+
