@@ -80,3 +80,113 @@ export interface LogSummary {
   last_timestamp: string | null;
   recent_entries: LogEntry[];
 }
+
+export interface LogFinding {
+  rule_id: string;
+  title: string;
+  severity: string;
+  description: string;
+  occurrences: number;
+  evidence: LogEntry[];
+}
+
+export interface LogAnalysisResponse {
+  incident_id: string;
+  total_entries: number;
+  analyzed_entries: number;
+  findings: LogFinding[];
+}
+
+export interface LogCorrelationGroup {
+  event_count: number;
+  start_timestamp: string;
+  end_timestamp: string;
+  events: LogEntry[];
+}
+
+export interface LogCorrelationResponse {
+  incident_id: string;
+  analyzed_metrics: number;
+  time_window_minutes: number;
+  groups: LogCorrelationGroup[];
+  truncated: boolean;
+}
+
+export interface AnomalyFinding {
+  bucket_start: string;
+  bucket_end: string;
+  event_count: number;
+  baseline_count: number;
+  threshold: number;
+  evidence: LogEntry[];
+}
+
+export interface LogAnomalyResponse {
+  incident_id: string;
+  analyzed_entries: number;
+  buckets_analyzed: number;
+  bucket_size_minutes: number;
+  anomalies: AnomalyFinding[];
+  truncated: boolean;
+}
+
+export interface RootCauseAnalysis {
+  likely_root_cause: string;
+  confidence: number;
+  explanation: string;
+  supporting_evidence: string[];
+  alternative_causes: string[];
+  recommended_actions: string[];
+  missing_information: string[];
+}
+
+export interface AIGenerationMetadata {
+  provider: string;
+  model: string;
+  usage: Record<string, unknown> | null;
+  finish_reason: string | null;
+}
+
+export interface ModelDiscoveryMetadata {
+  total_discovered: number;
+  provider_discovery_failures: string[];
+}
+
+export interface AIInvestigationResponse {
+  investigation_id: string;
+  incident_id: string;
+  status: string;
+  analysis: RootCauseAnalysis;
+  generation: AIGenerationMetadata;
+  model_discovery: ModelDiscoveryMetadata;
+  workflow_status: string | null;
+  workflow_result: Record<string, unknown> | null;
+}
+
+export interface AIInvestigationHistoryItem {
+  investigation_id: string;
+  status: string;
+  analysis: RootCauseAnalysis | null;
+  provider: string | null;
+  model: string | null;
+  usage: Record<string, unknown> | null;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface AIInvestigationHistoryResponse {
+  incident_id: string;
+  total: number;
+  investigations: AIInvestigationHistoryItem[];
+}
+
+export interface IncidentInvestigationResponse {
+  incident_id: string;
+  generated_at: string;
+  summary: LogSummary;
+  pattern_analysis: LogAnalysisResponse;
+  correlations: LogCorrelationResponse;
+  anomalies: LogAnomalyResponse;
+}
+
