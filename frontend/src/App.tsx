@@ -8,6 +8,7 @@ import PlaceholderPage from "./pages/placeholder-page";
 import Login from "./pages/login";
 import Register from "./pages/register";
 import Logs from "./pages/logs";
+import Investigations from "./pages/investigations";
 
 function AppLayout() {
   return (
@@ -25,15 +26,7 @@ function AppLayout() {
 
             <Route path="/logs" element={<Logs />} />
 
-            <Route
-              path="/investigations"
-              element={
-                <PlaceholderPage
-                  title="AI Investigations"
-                  description="Explore root-cause analysis, evidence, and AI-generated recommendations."
-                />
-              }
-            />
+            <Route path="/investigations" element={<Investigations />} />
 
             <Route
               path="/approvals"
