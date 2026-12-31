@@ -9,6 +9,7 @@ import Login from "./pages/login";
 import Register from "./pages/register";
 import Logs from "./pages/logs";
 import Investigations from "./pages/investigations";
+import Approvals from "./pages/approvals";
 
 function AppLayout() {
   return (
@@ -28,15 +29,7 @@ function AppLayout() {
 
             <Route path="/investigations" element={<Investigations />} />
 
-            <Route
-              path="/approvals"
-              element={
-                <PlaceholderPage
-                  title="Approval Center"
-                  description="Review and manage pending investigation approval requests."
-                />
-              }
-            />
+            <Route path="/approvals" element={<Approvals />} />
 
             <Route
               path="/workflows"
