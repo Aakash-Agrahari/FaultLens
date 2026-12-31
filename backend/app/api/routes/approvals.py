@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.ai.tools.investigation_tool_loop import (
     create_investigation_tool_loop,
 )
-from app.core.security import require_approval_token
+
 from app.api.dependencies import get_current_user
 from app.db.database import get_db
 from app.models.approval_request import ApprovalRequest
@@ -28,7 +28,6 @@ from app.services.approval_service import (
 router = APIRouter(
     prefix="/api/v1/approvals",
     tags=["Approvals"],
-    dependencies=[Depends(require_approval_token)],
 )
 
 
