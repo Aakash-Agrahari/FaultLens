@@ -145,6 +145,17 @@ export default function Incidents() {
     ).length,
   };
 
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    severityFilter !== "All" ||
+    statusFilter !== "All";
+
+  function clearFilters() {
+    setSearch("");
+    setSeverityFilter("All");
+    setStatusFilter("All");
+  }
+
   async function createIncident(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCreateError("");
@@ -336,8 +347,69 @@ export default function Incidents() {
               {sortNewest ? <ArrowDown size={13} /> : <ArrowUpRight size={13} />}
               {sortNewest ? "Newest" : "Oldest"}
             </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-400/15 bg-blue-400/[0.06] px-3 text-xs font-medium text-blue-300 transition hover:bg-blue-400/10"
+              >
+                <X size={13} />
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
+
+        {hasActiveFilters && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-3">
+            <span className="mr-1 text-[10px] text-zinc-500">
+              ACTIVE FILTERS
+            </span>
+
+            {search.trim() && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-[10px] text-zinc-300">
+                Search: {search.trim()}
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Remove search filter"
+                  className="text-zinc-500 hover:text-white"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )}
+
+            {severityFilter !== "All" && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-[10px] text-zinc-300">
+                Severity: {severityFilter}
+                <button
+                  type="button"
+                  onClick={() => setSeverityFilter("All")}
+                  aria-label="Remove severity filter"
+                  className="text-zinc-500 hover:text-white"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )}
+
+            {statusFilter !== "All" && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-[10px] text-zinc-300">
+                Status: {statusFilter}
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("All")}
+                  aria-label="Remove status filter"
+                  className="text-zinc-500 hover:text-white"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left">
