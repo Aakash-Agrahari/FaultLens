@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   AlertCircle,
   CheckCircle2,
   Clock3,
   Plus,
+  RefreshCw,
   ShieldAlert,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -21,36 +22,37 @@ import type { Incident } from "@/types/api";
 export default function Overview() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadIncidents() {
-      try {
-        setLoading(true);
-        setError("");
-
-        const data = await incidentsService.getAll();
-
-        if (active) {
-          setIncidents(data);
-        }
-      } catch {
-        if (active) {
-          setError("Unable to load dashboard data. Please try again.");
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
+  const loadIncidents = useCallback(async (initialLoad = false) => {
+    if (initialLoad) {
+      setLoading(true);
+    } else {
+      setRefreshing(true);
     }
 
-    loadIncidents();
+    setError("");
+
+    try {
+      const data = await incidentsService.getAll();
+
+      setIncidents(data);
+      setLastUpdated(new Date());
+    } catch {
+      setError("Unable to refresh dashboard data. Please try again.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadIncidents(true);
 
     const handleIncidentUpdate = () => {
-      loadIncidents();
+      void loadIncidents();
     };
 
     window.addEventListener(
@@ -59,14 +61,12 @@ export default function Overview() {
     );
 
     return () => {
-      active = false;
-
       window.removeEventListener(
         "faultlens:incidents-updated",
         handleIncidentUpdate,
       );
     };
-  }, []);
+  }, [loadIncidents]);
 
   const activeIncidents = incidents.filter(
     (incident) =>
@@ -100,23 +100,30 @@ export default function Overview() {
     year: "numeric",
   });
 
+  const formattedUpdate = lastUpdated
+    ? lastUpdated.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : null;
+
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-7 p-5 md:p-8">
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <section className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
         <div>
-          <div className="mb-2 flex items-center gap-2">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-zinc-500">
               {formattedDate}
             </span>
 
             <span className="h-1 w-1 rounded-full bg-zinc-700" />
 
-            <span className="text-[10px] font-medium tracking-wide text-blue-400">
+            <span className="text-[10px] font-semibold tracking-[0.14em] text-blue-400">
               WORKSPACE OVERVIEW
             </span>
           </div>
 
-          <h1 className="text-2xl font-semibold tracking-tight text-white md:text-[28px]">
+          <h1 className="text-2xl font-semibold tracking-tight text-white md:text-[30px]">
             {greeting}
           </h1>
 
@@ -125,13 +132,35 @@ export default function Overview() {
           </p>
         </div>
 
-        <Link
-          to="/incidents"
-          className="inline-flex items-center gap-2 self-start rounded-lg bg-blue-500 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-500/10 transition hover:bg-blue-400 sm:self-auto"
-        >
-          <Plus size={15} />
-          New incident
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="mr-2 hidden text-right sm:block">
+            <p className="text-[10px] text-zinc-600">Dashboard data</p>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              {formattedUpdate ? `Updated at ${formattedUpdate}` : "Not updated yet"}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadIncidents()}
+            disabled={loading || refreshing}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/[0.09] bg-white/[0.025] px-3.5 py-2.5 text-xs font-medium text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.05] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw
+              size={14}
+              className={refreshing ? "animate-spin" : ""}
+            />
+            {refreshing ? "Refreshing" : "Refresh"}
+          </button>
+
+          <Link
+            to="/incidents"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-500 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-500/10 transition hover:bg-blue-400"
+          >
+            <Plus size={15} />
+            New incident
+          </Link>
+        </div>
       </section>
 
       {error && (
@@ -139,10 +168,12 @@ export default function Overview() {
           <p className="text-xs text-red-300">{error}</p>
 
           <button
-            onClick={() => window.location.reload()}
-            className="text-left text-xs font-medium text-red-300 hover:text-red-200"
+            type="button"
+            onClick={() => void loadIncidents()}
+            disabled={refreshing}
+            className="text-left text-xs font-medium text-red-300 transition hover:text-red-200 disabled:opacity-50"
           >
-            Retry
+            Try again
           </button>
         </div>
       )}
@@ -154,7 +185,7 @@ export default function Overview() {
           </h2>
 
           <span className="text-[10px] text-zinc-600">
-            Live workspace totals
+            {loading ? "Loading workspace data" : "Workspace totals"}
           </span>
         </div>
 
@@ -198,7 +229,7 @@ export default function Overview() {
           <div className="h-[360px] animate-pulse rounded-xl border border-white/[0.07] bg-[#14151b]" />
           <div className="h-[360px] animate-pulse rounded-xl border border-white/[0.07] bg-[#14151b]" />
         </div>
-      ) : !error ? (
+      ) : (
         <>
           <section className="grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,1fr)]">
             <IncidentTrend incidents={incidents} />
@@ -210,7 +241,7 @@ export default function Overview() {
             <InvestigationActivity />
           </section>
         </>
-      ) : null}
+      )}
 
       <section className="flex flex-col gap-3 rounded-xl border border-blue-400/10 bg-blue-400/[0.035] p-4 sm:flex-row sm:items-center">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-400/10 text-blue-300">
