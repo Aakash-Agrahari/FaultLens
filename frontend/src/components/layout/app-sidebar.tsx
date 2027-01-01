@@ -97,15 +97,10 @@ export default function AppSidebar({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-6">
-        {!collapsed && (
-          <p className="mb-3 px-3 text-[10px] font-semibold tracking-[0.15em] text-zinc-600">
-            NAVIGATION
-          </p>
-        )}
+      <div className="flex-1 overflow-y-auto px-3 py-5">
 
         {navigation.map((group) => (
-          <div key={group.label} className="mb-7">
+          <div key={group.label} className="mb-5">
             {!collapsed && (
               <p className="mb-2 px-3 text-[10px] font-semibold tracking-[0.15em] text-zinc-600">
                 {group.label}
