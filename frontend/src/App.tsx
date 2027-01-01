@@ -10,6 +10,7 @@ import Register from "./pages/register";
 import Logs from "./pages/logs";
 import Investigations from "./pages/investigations";
 import Approvals from "./pages/approvals";
+import Settings from "@/pages/settings";
 
 function AppLayout() {
   return (
@@ -41,15 +42,7 @@ function AppLayout() {
               }
             />
 
-            <Route
-              path="/settings"
-              element={
-                <PlaceholderPage
-                  title="Settings"
-                  description="Manage your FaultLens workspace and account preferences."
-                />
-              }
-            />
+            <Route path="/settings" element={<Settings />} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
