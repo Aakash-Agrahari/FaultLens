@@ -4,9 +4,11 @@ import {
   ArrowLeft,
   ArrowRight,
   BrainCircuit,
+  Check,
   CheckCircle2,
   Clock3,
   Code2,
+  Copy,
   Database,
   FileText,
   Lightbulb,
@@ -22,14 +24,14 @@ import axios from "axios";
 import { incidentsService } from "@/services/incidents.service";
 import type { Incident } from "@/types/api";
 
-const severityStyles = {
+const severityStyles: Record<string, string> = {
   critical: "border-red-500/20 bg-red-500/10 text-red-400",
   high: "border-orange-500/20 bg-orange-500/10 text-orange-400",
   medium: "border-amber-500/20 bg-amber-500/10 text-amber-400",
   low: "border-blue-500/20 bg-blue-500/10 text-blue-400",
 };
 
-const statusStyles = {
+const statusStyles: Record<string, string> = {
   open: "text-rose-400",
   investigating: "text-violet-400",
   resolved: "text-emerald-400",
@@ -83,6 +85,7 @@ function SectionHeading({
       <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.035] text-blue-400">
         <Icon size={17} />
       </div>
+
       <div>
         <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
         <p className="mt-1 text-xs text-zinc-500">{description}</p>
@@ -97,32 +100,66 @@ export default function IncidentDetails() {
 
   const [incident, setIncident] = useState<Incident | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
 
-  const loadIncident = useCallback(async () => {
-    if (!id) {
-      setError("Invalid incident ID.");
-      setLoading(false);
-      return;
-    }
+  const loadIncident = useCallback(
+    async (showLoading = true) => {
+      if (!id) {
+        setError("Invalid incident ID.");
+        setLoading(false);
+        return;
+      }
 
-    setLoading(true);
-    setError("");
+      if (showLoading) {
+        setLoading(true);
+      }
 
-    try {
-      const data = await incidentsService.getById(id);
-      setIncident(data);
-    } catch (err) {
-      setIncident(null);
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [id]);
+      setError("");
+
+      try {
+        const data = await incidentsService.getById(id);
+        setIncident(data);
+      } catch (err) {
+        if (showLoading) {
+          setIncident(null);
+        }
+
+        setError(getErrorMessage(err));
+      } finally {
+        if (showLoading) {
+          setLoading(false);
+        }
+      }
+    },
+    [id],
+  );
 
   useEffect(() => {
     void loadIncident();
   }, [loadIncident]);
+
+  const refreshIncident = async () => {
+    setRefreshing(true);
+    await loadIncident(false);
+    setRefreshing(false);
+  };
+
+  const copyIncidentId = async () => {
+    if (!incident) return;
+
+    try {
+      await navigator.clipboard.writeText(String(incident.id));
+      setCopied(true);
+
+      window.setTimeout(() => {
+        setCopied(false);
+      }, 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -239,12 +276,14 @@ export default function IncidentDetails() {
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
           <span>Workspace</span>
           <span>/</span>
+
           <button
             onClick={() => navigate("/incidents")}
             className="hover:text-zinc-300"
           >
             Incidents
           </button>
+
           <span>/</span>
           <span className="text-blue-400">{incident.id}</span>
         </div>
@@ -253,18 +292,35 @@ export default function IncidentDetails() {
           <div className="min-w-0">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span
-                className={`rounded-md border px-2.5 py-1 text-[10px] font-semibold ${severityStyles[incident.severity]}`}
+                className={`rounded-md border px-2.5 py-1 text-[10px] font-semibold ${
+                  severityStyles[incident.severity] ||
+                  "border-zinc-500/20 bg-zinc-500/10 text-zinc-400"
+                }`}
               >
                 {incident.severity} severity
               </span>
 
               <span
-                className={`text-xs font-medium ${statusStyles[incident.status]}`}
+                className={`text-xs font-medium ${
+                  statusStyles[incident.status] || "text-zinc-400"
+                }`}
               >
                 {incident.status}
               </span>
 
-              <span className="text-xs text-zinc-600">{incident.id}</span>
+              <button
+                type="button"
+                onClick={copyIncidentId}
+                title="Copy incident ID"
+                className="inline-flex items-center gap-1.5 text-xs text-zinc-500 transition hover:text-zinc-200"
+              >
+                {incident.id}
+                {copied ? (
+                  <Check size={12} className="text-emerald-400" />
+                ) : (
+                  <Copy size={12} />
+                )}
+              </button>
             </div>
 
             <h1 className="text-2xl font-semibold tracking-tight text-white">
@@ -276,7 +332,20 @@ export default function IncidentDetails() {
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void refreshIncident()}
+              disabled={refreshing}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-3.5 py-2.5 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw
+                size={14}
+                className={refreshing ? "animate-spin" : ""}
+              />
+              {refreshing ? "Refreshing" : "Refresh"}
+            </button>
+
             <button
               onClick={() => navigate("/investigations")}
               className="flex items-center gap-2 rounded-lg border border-white/10 px-3.5 py-2.5 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.05]"
@@ -294,6 +363,12 @@ export default function IncidentDetails() {
             </button>
           </div>
         </div>
+
+        {error && (
+          <p className="mt-3 text-xs text-amber-400">
+            Refresh failed: {error}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
