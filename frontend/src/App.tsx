@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AppSidebar from "./components/layout/app-sidebar";
 import AppHeader from "./components/layout/app-header";
@@ -11,25 +12,51 @@ import Logs from "./pages/logs";
 import Investigations from "./pages/investigations";
 import Approvals from "./pages/approvals";
 import Settings from "@/pages/settings";
+import { authService } from "@/services/auth.service";
+import type { User } from "@/types/api";
 
 function AppLayout() {
+  const [user, setUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadUser = async () => {
+      try {
+        const currentUser = await authService.getCurrentUser();
+
+        if (active) {
+          setUser(currentUser);
+        }
+      } catch {
+        if (active) {
+          authService.logout();
+          window.location.replace("/login");
+        }
+      }
+    };
+
+    void loadUser();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#0c0d11] text-zinc-100">
-      <AppSidebar />
+      <AppSidebar user={user} />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <AppHeader />
+        <AppHeader user={user} />
 
         <main className="flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/incidents" element={<Incidents />} />
             <Route path="/incidents/:id" element={<IncidentDetails />} />
-
             <Route path="/logs" element={<Logs />} />
-
             <Route path="/investigations" element={<Investigations />} />
-
             <Route path="/approvals" element={<Approvals />} />
 
             <Route
