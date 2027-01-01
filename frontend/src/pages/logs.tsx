@@ -4,6 +4,8 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   FileText,
   Filter,
@@ -63,6 +65,10 @@ export default function Logs() {
 
   const [search, setSearch] = useState("");
   const [levelFilter, setLevelFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [expandedLogId, setExpandedLogId] = useState<
+    LogEntry["id"] | null
+  >(null);
 
   const [incidentsLoading, setIncidentsLoading] = useState(true);
   const [logsLoading, setLogsLoading] = useState(false);
@@ -79,6 +85,7 @@ export default function Logs() {
     async function loadIncidents() {
       try {
         setIncidentsLoading(true);
+
         const data = await incidentsService.getAll();
 
         if (!active) return;
@@ -89,9 +96,13 @@ export default function Logs() {
           setSelectedIncident(data[0].id);
         }
       } catch (err) {
-        if (active) setError(getErrorMessage(err));
+        if (active) {
+          setError(getErrorMessage(err));
+        }
       } finally {
-        if (active) setIncidentsLoading(false);
+        if (active) {
+          setIncidentsLoading(false);
+        }
       }
     }
 
@@ -103,9 +114,12 @@ export default function Logs() {
   }, []);
 
   async function loadLogs(incidentId: string) {
+    if (!incidentId) return;
+
     setLogsLoading(true);
     setError("");
     setUploadMessage("");
+    setExpandedLogId(null);
 
     try {
       const [logData, summaryData] = await Promise.all([
@@ -137,24 +151,53 @@ export default function Logs() {
     const query = search.trim().toLowerCase();
 
     return logs.filter((log) => {
+      const message = String(log.message ?? "").toLowerCase();
+      const source = String(log.source_file ?? "").toLowerCase();
+      const level = String(log.level ?? "").toLowerCase();
+
       const matchesSearch =
         !query ||
-        log.message.toLowerCase().includes(query) ||
-        log.source_file.toLowerCase().includes(query) ||
-        log.level.toLowerCase().includes(query);
+        message.includes(query) ||
+        source.includes(query) ||
+        level.includes(query);
 
       const matchesLevel =
-        levelFilter === "all" ||
-        log.level.toLowerCase() === levelFilter;
+        levelFilter === "all" || level === levelFilter;
 
-      return matchesSearch && matchesLevel;
+      const matchesSource =
+        sourceFilter === "all" || source === sourceFilter;
+
+      return matchesSearch && matchesLevel && matchesSource;
     });
-  }, [logs, search, levelFilter]);
+  }, [logs, search, levelFilter, sourceFilter]);
 
   const availableLevels = useMemo(
-    () => [...new Set(logs.map((log) => log.level.toLowerCase()))].sort(),
-    [logs],
+    () =>
+      [...new Set(logs.map((log) => log.level.toLowerCase()))].sort(),
+    [logs]
   );
+
+  const availableSources = useMemo(
+    () =>
+      [...new Set(logs.map((log) => log.source_file))].sort(),
+    [logs]
+  );
+
+  const selectedIncidentData = incidents.find(
+    (incident) => incident.id === selectedIncident
+  );
+
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    levelFilter !== "all" ||
+    sourceFilter !== "all";
+
+  function clearFilters() {
+    setSearch("");
+    setLevelFilter("all");
+    setSourceFilter("all");
+    setExpandedLogId(null);
+  }
 
   async function handleUpload(file?: File) {
     if (!file || !selectedIncident) return;
@@ -178,7 +221,7 @@ export default function Logs() {
       const result = await logsService.upload(selectedIncident, file);
 
       setUploadMessage(
-        `${result.entries_created} log entries imported from ${result.filename}.`,
+        `${result.entries_created} log entries imported from ${result.filename}.`
       );
 
       await loadLogs(selectedIncident);
@@ -193,9 +236,41 @@ export default function Logs() {
     }
   }
 
-  const selectedIncidentData = incidents.find(
-    (incident) => incident.id === selectedIncident,
-  );
+  const summaryCards = [
+    {
+      label: "Total log entries",
+      value: summary?.total_entries ?? 0,
+      icon: FileText,
+      color: "text-blue-400",
+      background: "bg-blue-500/10",
+    },
+    {
+      label: "Errors",
+      value:
+        (summary?.level_counts.error ?? 0) +
+        (summary?.level_counts.critical ?? 0) +
+        (summary?.level_counts.fatal ?? 0),
+      icon: AlertCircle,
+      color: "text-red-400",
+      background: "bg-red-500/10",
+    },
+    {
+      label: "Warnings",
+      value:
+        (summary?.level_counts.warning ?? 0) +
+        (summary?.level_counts.warn ?? 0),
+      icon: AlertTriangle,
+      color: "text-amber-400",
+      background: "bg-amber-500/10",
+    },
+    {
+      label: "Info entries",
+      value: summary?.level_counts.info ?? 0,
+      icon: CheckCircle2,
+      color: "text-emerald-400",
+      background: "bg-emerald-500/10",
+    },
+  ];
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-7 p-5 md:p-8">
@@ -219,7 +294,9 @@ export default function Logs() {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => selectedIncident && void loadLogs(selectedIncident)}
+            onClick={() =>
+              selectedIncident && void loadLogs(selectedIncident)
+            }
             disabled={!selectedIncident || logsLoading}
             className="flex h-10 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-sm text-zinc-300 transition hover:bg-white/[0.07] disabled:opacity-40"
           >
@@ -254,9 +331,11 @@ export default function Logs() {
       {uploadMessage && (
         <div className="flex items-start justify-between gap-3 rounded-lg border border-blue-500/20 bg-blue-500/[0.06] px-4 py-3 text-sm text-blue-300">
           <span>{uploadMessage}</span>
+
           <button
             onClick={() => setUploadMessage("")}
             aria-label="Dismiss upload message"
+            className="shrink-0 text-blue-300/70 transition hover:text-blue-200"
           >
             <X size={15} />
           </button>
@@ -264,9 +343,11 @@ export default function Logs() {
       )}
 
       <section className="rounded-xl border border-white/[0.07] bg-[#13141a] p-5">
-        <label className="mb-2 block text-xs font-medium text-zinc-400">
-          Select incident
-        </label>
+        <div className="mb-2 flex items-center gap-2">
+          <label className="text-xs font-medium text-zinc-400">
+            Select incident
+          </label>
+        </div>
 
         <select
           value={selectedIncident}
@@ -296,14 +377,20 @@ export default function Logs() {
 
       {error && (
         <div className="flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-4">
-          <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-400" />
+          <AlertCircle
+            size={18}
+            className="mt-0.5 shrink-0 text-red-400"
+          />
+
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-red-300">
               Unable to load logs
             </p>
+
             <p className="mt-1 break-words text-xs text-red-400/80">
               {error}
             </p>
+
             <button
               onClick={() =>
                 selectedIncident && void loadLogs(selectedIncident)
@@ -322,9 +409,11 @@ export default function Logs() {
             size={28}
             className="mx-auto mb-3 text-zinc-500"
           />
+
           <h3 className="text-sm font-medium text-zinc-200">
             No incidents available
           </h3>
+
           <p className="mt-1 text-xs text-zinc-500">
             Create an incident before uploading or exploring its logs.
           </p>
@@ -334,37 +423,7 @@ export default function Logs() {
       {selectedIncident && (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {[
-              {
-                label: "Total log entries",
-                value: summary?.total_entries ?? 0,
-                icon: FileText,
-                color: "text-blue-400",
-              },
-              {
-                label: "Errors",
-                value:
-                  (summary?.level_counts.error ?? 0) +
-                  (summary?.level_counts.critical ?? 0) +
-                  (summary?.level_counts.fatal ?? 0),
-                icon: AlertCircle,
-                color: "text-red-400",
-              },
-              {
-                label: "Warnings",
-                value:
-                  (summary?.level_counts.warning ?? 0) +
-                  (summary?.level_counts.warn ?? 0),
-                icon: AlertTriangle,
-                color: "text-amber-400",
-              },
-              {
-                label: "Info entries",
-                value: summary?.level_counts.info ?? 0,
-                icon: CheckCircle2,
-                color: "text-emerald-400",
-              },
-            ].map((item) => {
+            {summaryCards.map((item) => {
               const Icon = item.icon;
 
               return (
@@ -373,12 +432,19 @@ export default function Logs() {
                   className="rounded-xl border border-white/[0.07] bg-[#13141a] p-5"
                 >
                   <div className="flex items-center justify-between">
-                    <p className="text-xs text-zinc-500">{item.label}</p>
-                    <Icon size={17} className={item.color} />
+                    <p className="text-xs text-zinc-500">
+                      {item.label}
+                    </p>
+
+                    <div className={`rounded-lg p-2 ${item.background}`}>
+                      <Icon size={16} className={item.color} />
+                    </div>
                   </div>
 
                   <p className="mt-3 text-2xl font-semibold text-white">
-                    {logsLoading ? "—" : item.value.toLocaleString()}
+                    {logsLoading
+                      ? "—"
+                      : item.value.toLocaleString()}
                   </p>
                 </div>
               );
@@ -386,27 +452,41 @@ export default function Logs() {
           </div>
 
           <section className="overflow-hidden rounded-xl border border-white/[0.07] bg-[#13141a]">
-            <div className="flex flex-col justify-between gap-4 border-b border-white/[0.07] p-5 lg:flex-row lg:items-center">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-100">
-                  Log entries
-                </h2>
-                <p className="mt-1 text-xs text-zinc-500">
-                  {filteredLogs.length} of {logs.length} entries
-                </p>
+            <div className="flex flex-col justify-between gap-4 border-b border-white/[0.07] p-5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Log entries
+                  </h2>
+
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Showing {filteredLogs.length} of {logs.length} entries
+                  </p>
+                </div>
+
+                {hasActiveFilters && (
+                  <button
+                    onClick={clearFilters}
+                    className="flex items-center gap-1.5 self-start text-xs text-zinc-400 transition hover:text-white sm:self-auto"
+                  >
+                    <X size={13} />
+                    Clear filters
+                  </button>
+                )}
               </div>
 
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_160px_minmax(160px,200px)]">
                 <div className="relative">
                   <Search
                     size={15}
                     className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
                   />
+
                   <input
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search log messages..."
-                    className="h-9 w-full rounded-lg border border-white/10 bg-white/[0.025] pl-9 pr-3 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-blue-500/50 sm:w-64"
+                    placeholder="Search messages or source files..."
+                    className="h-9 w-full rounded-lg border border-white/10 bg-white/[0.025] pl-9 pr-3 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-blue-500/50"
                   />
                 </div>
 
@@ -415,15 +495,42 @@ export default function Logs() {
                     size={14}
                     className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
                   />
+
                   <select
                     value={levelFilter}
-                    onChange={(event) => setLevelFilter(event.target.value)}
-                    className="h-9 w-full appearance-none rounded-lg border border-white/10 bg-[#1a1b23] pl-9 pr-8 text-xs text-zinc-300 outline-none sm:w-36"
+                    onChange={(event) =>
+                      setLevelFilter(event.target.value)
+                    }
+                    className="h-9 w-full appearance-none rounded-lg border border-white/10 bg-[#1a1b23] pl-9 pr-8 text-xs text-zinc-300 outline-none focus:border-blue-500/50"
                   >
                     <option value="all">All levels</option>
+
                     {availableLevels.map((level) => (
                       <option key={level} value={level}>
                         {level.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="relative">
+                  <FileText
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
+                  />
+
+                  <select
+                    value={sourceFilter}
+                    onChange={(event) =>
+                      setSourceFilter(event.target.value)
+                    }
+                    className="h-9 w-full appearance-none rounded-lg border border-white/10 bg-[#1a1b23] pl-9 pr-8 text-xs text-zinc-300 outline-none focus:border-blue-500/50"
+                  >
+                    <option value="all">All source files</option>
+
+                    {availableSources.map((source) => (
+                      <option key={source} value={source}>
+                        {source}
                       </option>
                     ))}
                   </select>
@@ -446,51 +553,153 @@ export default function Logs() {
                   size={28}
                   className="mx-auto mb-3 text-zinc-600"
                 />
+
                 <h3 className="text-sm font-medium text-zinc-300">
                   {logs.length === 0
                     ? "No logs available"
                     : "No matching log entries"}
                 </h3>
+
                 <p className="mt-1 text-xs text-zinc-500">
                   {logs.length === 0
                     ? "Upload a .log or .txt file to populate this incident's logs."
-                    : "Try changing your search or severity filter."}
+                    : "Try changing your search or filters."}
                 </p>
+
+                {hasActiveFilters && logs.length > 0 && (
+                  <button
+                    onClick={clearFilters}
+                    className="mt-4 text-xs font-medium text-blue-400 transition hover:text-blue-300"
+                  >
+                    Clear all filters
+                  </button>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-white/[0.05]">
                 {filteredLogs.map((log) => {
                   const level = log.level.toLowerCase();
+                  const expanded = expandedLogId === log.id;
 
                   return (
                     <div
                       key={log.id}
-                      className="grid gap-3 px-5 py-4 transition hover:bg-white/[0.02] lg:grid-cols-[145px_85px_minmax(0,1fr)]"
+                      className="transition hover:bg-white/[0.02]"
                     >
-                      <div className="flex items-center gap-2 text-xs text-zinc-500">
-                        <Clock3 size={13} className="shrink-0" />
-                        <span>{formatDate(log.timestamp ?? log.created_at)}</span>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedLogId(
+                            expanded ? null : log.id
+                          )
+                        }
+                        aria-expanded={expanded}
+                        className="grid w-full gap-3 px-5 py-4 text-left lg:grid-cols-[160px_85px_minmax(0,1fr)_24px]"
+                      >
+                        <div className="flex items-center gap-2 text-xs text-zinc-500">
+                          <Clock3
+                            size={13}
+                            className="shrink-0"
+                          />
 
-                      <div>
-                        <span
-                          className={`inline-flex rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wide ${
-                            severityStyles[level] ||
-                            "border-white/10 bg-white/[0.04] text-zinc-400"
-                          }`}
-                        >
-                          {log.level}
-                        </span>
-                      </div>
+                          <span>{formatDate(log.timestamp ?? log.created_at)}</span>
+                        </div>
 
-                      <div className="min-w-0">
-                        <p className="break-words font-mono text-xs leading-6 text-zinc-300">
-                          {log.message}
-                        </p>
-                        <p className="mt-1 truncate text-[10px] text-zinc-600">
-                          {log.source_file} · Line {log.line_number}
-                        </p>
-                      </div>
+                        <div>
+                          <span
+                            className={`inline-flex rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wide ${
+                              severityStyles[level] ||
+                              "border-white/10 bg-white/[0.04] text-zinc-400"
+                            }`}
+                          >
+                            {log.level}
+                          </span>
+                        </div>
+
+                        <div className="min-w-0">
+                          <p className="break-words font-mono text-xs leading-6 text-zinc-300">
+                            {log.message}
+                          </p>
+
+                          <p className="mt-1 truncate text-[10px] text-zinc-600">
+                            {log.source_file} · Line {log.line_number}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-end text-zinc-500">
+                          {expanded ? (
+                            <ChevronUp size={16} />
+                          ) : (
+                            <ChevronDown size={16} />
+                          )}
+                        </div>
+                      </button>
+
+                      {expanded && (
+                        <div className="border-t border-white/[0.05] bg-white/[0.015] px-5 py-4">
+                          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                            <div>
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                                Source file
+                              </p>
+
+                              <p className="mt-1 break-all text-xs text-zinc-300">
+                                {log.source_file || "Not available"}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                                Line number
+                              </p>
+
+                              <p className="mt-1 text-xs text-zinc-300">
+                                {log.line_number ?? "Not available"}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                                Timestamp
+                              </p>
+
+                              <p className="mt-1 text-xs text-zinc-300">
+                                {formatDate(log.timestamp ?? log.created_at)}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                                Log level
+                              </p>
+
+                              <p className="mt-1 text-xs uppercase text-zinc-300">
+                                {log.level}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                                Log entry ID
+                              </p>
+
+                              <p className="mt-1 break-all font-mono text-xs text-zinc-300">
+                                {log.id}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-4">
+                            <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-zinc-600">
+                              Full message
+                            </p>
+
+                            <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-white/[0.06] bg-[#0e0f14] p-3 font-mono text-xs leading-6 text-zinc-300">
+                              {log.message}
+                            </pre>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -504,6 +713,7 @@ export default function Logs() {
                 <span className="text-zinc-400">First entry:</span>{" "}
                 {formatDate(summary.first_timestamp)}
               </span>
+
               <span>
                 <span className="text-zinc-400">Latest entry:</span>{" "}
                 {formatDate(summary.last_timestamp)}
