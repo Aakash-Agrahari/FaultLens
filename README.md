@@ -1,40 +1,36 @@
-# FaultLens - AI-Powered Incident Intelligence
+# FaultLens
 
-**Investigate. Understand. Resolve.**
+**FaultLens** is an AI-powered incident detection, investigation, and remediation platform that helps engineering teams identify application failures, understand their root causes, and resolve issues faster.
 
-**An AI-powered incident investigation and resolution platform.**
+FaultLens aims to provide a unified observability and incident management experience across applications, services, and infrastructure, regardless of the programming language or technology stack.
 
-FaultLens aims to simplify software incident management by using AI agents to investigate application failures, analyze logs, identify potential root causes, and recommend solutions.
+## Key Features
 
-Instead of manually going through logs, metrics, and documentation, engineers can use FaultLens to automate much of the investigation process and make faster, evidence-based decisions.
+- **Application Monitoring:** Connect applications and services using OpenTelemetry to collect telemetry data, including logs, metrics, and distributed traces.
+- **Incident Detection:** Identify application errors, anomalies, and abnormal system behavior.
+- **Log Analysis:** Ingest, explore, and analyze application logs to understand failures and performance issues.
+- **AI-Powered Investigation:** Use AI agents to correlate available evidence, investigate incidents, and identify probable root causes.
+- **Intelligent Remediation:** Generate remediation recommendations and coordinate actions through human approval.
+- **Investigation History:** Maintain investigation records, approval decisions, and remediation audit trails.
+- **Multi-Provider AI Support:** Integrate multiple LLM providers with model discovery and fallback capabilities.
 
-### Key Features
+## Technology Stack
 
-- **Automated Incident Investigation:** Analyze application errors, logs, and system failures.
-- **AI-Powered Root Cause Analysis:** Identify potential causes and provide evidence-backed explanations.
-- **RAG-Based Knowledge Retrieval:** Retrieve relevant information from technical documentation and previous incidents.
-- **AI Agents:** Use specialized tools and workflows to investigate and troubleshoot issues.
-- **Intelligent Remediation:** Recommend fixes and execute approved actions in a controlled environment.
-- **Incident Verification:** Validate whether the suggested resolution actually fixes the problem.
-- **Observability & Evaluation:** Monitor AI performance, response quality, and execution traces.
+| Component | Technologies |
+|---|---|
+| Backend | Python, FastAPI, SQLAlchemy, PostgreSQL |
+| Frontend | React, TypeScript, Vite, Tailwind CSS, shadcn/ui |
+| AI & Orchestration | LangGraph, Multiple LLM Providers |
+| Observability | OpenTelemetry |
 
-### Tech Stack
+## How It Works
 
-- **Language:** Python
-- **Backend:** FastAPI
-- **AI & Agents:** LangChain, LangGraph
-- **LLMs:** Ollama and free-tier LLM APIs
-- **Embeddings:** Sentence Transformers
-- **Database:** PostgreSQL + pgvector
-- **Caching:** Redis
-- **Evaluation:** Ragas
-- **Observability:** Langfuse
-- **Testing:** Pytest
+1. **Connect:** Instrument applications and services with OpenTelemetry and configure telemetry collection.
+2. **Collect:** Receive application telemetry, including logs, metrics, and traces.
+3. **Detect:** Identify errors, anomalies, and potential incidents from collected signals.
+4. **Investigate:** Use AI-powered workflows to analyze evidence and determine probable root causes.
+5. **Resolve:** Review recommended remediation actions, approve execution, and verify recovery.
 
-### Development Approach
+## Project Status
 
-FaultLens is being developed with a focus on learning and implementing practical AI engineering concepts, including LLM integration, RAG, agent orchestration, tool calling, evaluation, and production reliability.
-
-The project prioritizes free and open-source technologies, with no dependency on paid AI APIs or services.
-
-**Status:** Under Development 🚧
+FaultLens is currently under active development, with a focus on building a scalable, language-independent platform for automated observability, intelligent incident investigation, and controlled remediation.
